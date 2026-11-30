@@ -19,6 +19,7 @@ import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
 
+from cleanup_macos import prune_after_build
 from package_chromium_macos import stage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -218,10 +219,12 @@ def main():
     parser.add_argument('--output', type=Path, help='New directory for the release')
     parser.add_argument('--identity')
     parser.add_argument('--notary-profile')
+    parser.add_argument('--keep-old-builds', action='store_true',
+                        help='Do not move older Bark builds in this checkout to Trash afterwards')
     args = parser.parse_args()
     config = read_config(args.config)
     info = release_info(config, args.version, args.build)
-    output = (args.output or ROOT / 'release' / f'v{args.version}').resolve()
+    output = (args.output or ROOT / 'release.noindex' / f'v{args.version}').resolve()
     if output.exists():
         parser.error('Output already exists; choose a new directory to preserve previous release artifacts')
     identity = args.identity or config['signing_identity']
@@ -258,6 +261,9 @@ def main():
     }, indent=2) + '\n')
     print(f'Notarized release and signed feed ready in {downloads}')
     print('Publish all three download files together using tools/publish_release.py.')
+    # Only the unpacked app bundles go; ZIPs, feeds and manifests stay.
+    if not args.keep_old_builds:
+        prune_after_build(app)
 
 
 if __name__ == '__main__':

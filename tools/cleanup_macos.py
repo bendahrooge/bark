@@ -18,13 +18,13 @@ APP_IDS = {
     'app.bark.browser.chromium-development',
     'app.bark.browser.import-preview',
 }
-DEV_APP = Path('release/chromium-development/Bark-dev.app')
+DEV_APP = Path('release.noindex/chromium-development/Bark-dev.app')
 BUILD_DIR = Path('.deps/chromium-source/src/out/Bark-mac-arm64')
 LEGACY_APPS = (
-    'release/macos-arm64/Bark.app',
-    'release/macos-arm64-testing/Bark.app',
-    'release/macos-arm64-testing/Bark Testing.app',
-    'release/arc-import/Bark.app',
+    'release.noindex/macos-arm64/Bark.app',
+    'release.noindex/macos-arm64-testing/Bark.app',
+    'release.noindex/macos-arm64-testing/Bark Testing.app',
+    'release.noindex/arc-import/Bark.app',
     '.build/import-preview/Bark Import Preview.app',
 )
 
@@ -73,7 +73,7 @@ def plan_cleanup(root, keep_releases=1, keep=()):
             remove, reason = False, 'explicitly kept with --keep'
         entries.append(Entry(app, remove, reason))
 
-    for app in sorted((root / 'release').glob('v*/Bark.app')):
+    for app in sorted((root / 'release.noindex').glob('v*/Bark.app')):
         info = inspect(app)
         if info is None:
             continue
@@ -108,7 +108,7 @@ def plan_cleanup(root, keep_releases=1, keep=()):
 
     # Remove renamed development bundles only when their replacements exist.
     for app, replacement in [
-        (root / 'release/chromium-development/Bark Chromium.app', dev),
+        (root / 'release.noindex/chromium-development/Bark Chromium.app', dev),
         (root / BUILD_DIR / 'Bark.app', raw_dev),
     ]:
         if inspect(app) is not None:
@@ -150,6 +150,23 @@ def apply_cleanup(root, entries, trash):
         destination = move_to_trash(root, app, trash)
         print(f'MOVED {app}\n   to {destination}')
         moved += 1
+    return moved
+
+
+def prune_after_build(built_app, root=ROOT, trash=None):
+    """Trash obsolete Bark bundles after a successful build, keeping built_app.
+
+    Never raises: the build already succeeded, so a cleanup problem is only a warning.
+    """
+    root = root.resolve()
+    try:
+        entries = plan_cleanup(root, keep=(Path(built_app).resolve(),))
+        moved = apply_cleanup(root, entries, trash or Path.home() / '.Trash')
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f'Warning: skipped removing old Bark builds: {error}')
+        return 0
+    if moved:
+        print(f'Moved {moved} old Bark build(s) to Trash. Pass --keep-old-builds to skip this.')
     return moved
 
 

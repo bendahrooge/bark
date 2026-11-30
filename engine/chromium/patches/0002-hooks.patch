@@ -37,7 +37,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
    OpenStartupTabsInBrowser(std::move(tabs));
  }
  
-@@ -1750,9 +1761,11 @@ - (void)executeCommand:(id)sender withProfile:(Profile*)profile {
+@@ -1750,9 +1761,12 @@ - (void)executeCommand:(id)sender withProfile:(Profile*)profile {
        // possible.
        if (BrowserWindowInterface* browser = ActivateBrowser(profile)) {
          chrome::ExecuteCommand(browser, IDC_NEW_TAB);
@@ -50,8 +50,17 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
 +      break;
      case IDC_NEW_WINDOW:
        CreateBrowser(profile->GetOriginalProfile());
++      bark::ShowNewWindowComposer();
        break;
-@@ -2671,6 +2684,10 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
+@@ -1767,6 +1781,7 @@ - (void)executeCommand:(id)sender withProfile:(Profile*)profile {
+     case IDC_NEW_INCOGNITO_WINDOW:
+     case IDC_NEW_ISOLATED_WINDOW:
+       CreateBrowser(profile->GetPrimaryOTRProfile(/*create_if_needed=*/true));
++      bark::ShowNewWindowComposer();
+       break;
+     case IDC_RESTORE_TAB:
+       app_controller_mac::TabRestorer::RestoreMostRecent(profile);
+@@ -2671,6 +2686,10 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
      browser->GetWindow()->Show();
    }
  

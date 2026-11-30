@@ -25,6 +25,8 @@ struct ChromiumTab: Decodable, Identifiable {
     // split is the one on screen.
     var split: String? = nil
     var splitActive: Bool? = nil
+    // The first page's share of a side-by-side split's width.
+    var splitRatio: Double? = nil
     // A title the person gave the tab, shown instead of the page's.
     var customTitle: String? = nil
     // A pinned tab's own page, and whether the tab has navigated away from it.
@@ -32,7 +34,7 @@ struct ChromiumTab: Decodable, Identifiable {
     var drifted: Bool? = nil
     var sessionClosed: Bool? = nil
     var keepVisibleAfterClose: Bool? = nil
-    var visibleWhenCollapsed: Bool { active || keepVisibleAfterClose == true }
+    var visibleWhenCollapsed: Bool { active || splitActive == true || keepVisibleAfterClose == true }
     var closeLabel: String {
         guard pinned else { return "Close tab" }
         return sessionClosed == true ? "Remove pinned tab" : "Close pinned tab session"

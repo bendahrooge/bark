@@ -55,7 +55,7 @@ private struct TabDrag {
     /// Pointer position within the tab when the drag began.
     let grab: CGSize
     let sourceFrame: CGRect
-    let indent: CGFloat
+    let compact: Bool
     var pointer: CGPoint
     var origin: CGPoint { CGPoint(x: pointer.x - grab.width, y: pointer.y - grab.height) }
     var center: CGPoint { CGPoint(x: origin.x + sourceFrame.width / 2, y: origin.y + sourceFrame.height / 2) }
@@ -384,15 +384,14 @@ struct ChromiumSidebar: View {
             if !entries.isEmpty {
                 LazyVStack(spacing: 0) {
                     ForEach(entries) { entry in
-                        let expanded = showAllPins || entry.tab?.visibleWhenCollapsed == true
-                        reorderSlot(interactive && expanded ? entry.tab?.id : nil) {
-                            SidebarFoldingRows(expanded: expanded) {
-                                if let folder = entry.folder {
-                                    SidebarFolderHeader(model: model, folder: folder, count: entry.count, renameTarget: $folderToRename)
-                                        .padding(.leading, CGFloat(entry.depth) * 14)
-                                } else if let tab = entry.tab {
-                                    tabRow(tab, interactive: interactive, indent: showAllPins ? CGFloat(entry.depth) * 14 : 0)
-                                }
+                        let expanded = showAllPins || entry.tabs.contains(where: \.visibleWhenCollapsed)
+                        SidebarFoldingRows(expanded: expanded) {
+                            if let folder = entry.folder {
+                                SidebarFolderHeader(model: model, folder: folder, count: entry.count, renameTarget: $folderToRename)
+                                    .padding(.leading, CGFloat(entry.depth) * 14)
+                            } else {
+                                tabGroup(entry.tabs, interactive: interactive && expanded)
+                                    .padding(.leading, showAllPins ? CGFloat(entry.depth) * 14 : 0)
                             }
                         }
                         .padding(.bottom, expanded ? 3 : 0)
@@ -430,8 +429,9 @@ struct ChromiumSidebar: View {
             }.buttonStyle(SidebarButtonStyle()).help("New tab (⌘T)")
                 .background { if interactive { frameReporter(Self.newTabKey) } }
             LazyVStack(spacing: 3) {
-                ForEach(fading ? model.clearingTabs : unpinned) { tab in
-                    reorderSlot(interactive ? tab.id : nil) { tabRow(tab, interactive: interactive) }
+                ForEach(ChromiumFolderTree.entries(folders: [], tabs: fading ? model.clearingTabs : unpinned)) { entry in
+                    tabGroup(entry.tabs, interactive: interactive)
+                        .transition(Self.rowRemoval)
                 }
             }
             .padding(.top, hasUnpinned || fading ? 3 : 0)
@@ -500,6 +500,11 @@ struct ChromiumSidebar: View {
     private static let newTabKey = -4
     private static let pagerKey = -5
     private static let settleDuration = 0.16
+    /// A closed row shrinks and fades a little ahead of the rows sliding up.
+    private static let rowRemoval: AnyTransition = .asymmetric(
+        insertion: .opacity,
+        removal: .opacity.combined(with: .scale(scale: 0.94, anchor: .leading))
+            .animation(.easeOut(duration: 0.16)))
 
     private func frameReporter(_ key: Int) -> some View {
         GeometryReader { geometry in
@@ -514,9 +519,23 @@ struct ChromiumSidebar: View {
             .background { if let id { frameReporter(id) } }
     }
 
-    @ViewBuilder private func tabRow(_ tab: ChromiumTab, interactive: Bool, indent: CGFloat = 0) -> some View {
+    private func tabGroup(_ tabs: [ChromiumTab], interactive: Bool) -> some View {
+        // A side-by-side split pair takes the same widths as its pages.
+        let ratio = tabs.count == 2 ? tabs[0].splitRatio ?? 0.5 : 0.5
+        return SplitRowLayout(ratio: ratio, spacing: 3) {
+            ForEach(tabs, id: \.rowID) { tab in
+                reorderSlot(interactive ? tab.id : nil) {
+                    tabRow(tab, interactive: interactive, compact: tabs.count > 1)
+                        .frame(minWidth: 0, maxWidth: .infinity)
+                }
+            }
+        }
+        .animation(reduceMotion ? nil : .interactiveSpring(response: 0.18, dampingFraction: 0.86), value: ratio)
+    }
+
+    @ViewBuilder private func tabRow(_ tab: ChromiumTab, interactive: Bool, compact: Bool) -> some View {
         // One structure for both, so a row survives its page becoming active.
-        ChromiumTabRow(model: model, tab: tab, indent: indent)
+        ChromiumTabRow(model: model, tab: tab, compact: compact)
             .overlay {
                 if interactive && !tab.isElsewhere {
                     MiddleClickCatcher {
@@ -525,7 +544,7 @@ struct ChromiumSidebar: View {
                 }
             }
             .opacity(interactive && tabDrag?.id == tab.id ? 0 : 1)
-            .simultaneousGesture(tabDragGesture(tab.id, fromFavorites: false, indent: indent),
+            .simultaneousGesture(tabDragGesture(tab.id, fromFavorites: false, compact: compact),
                                  including: interactive && !tab.isElsewhere ? .all : .subviews)
     }
 
@@ -543,7 +562,7 @@ struct ChromiumSidebar: View {
                 ? frame.minX + max(0, drag.pointer.x - frame.maxX) : drag.origin.x
             Group {
                 if drag.fromFavorites { FavoriteTile(model: model, tab: tab, showsTitle: favorites.count == 1) }
-                else { ChromiumTabRow(model: model, tab: tab, indent: drag.indent) }
+                else { ChromiumTabRow(model: model, tab: tab, compact: drag.compact) }
             }
             .frame(width: frame.width, height: frame.height)
             .background {
@@ -621,7 +640,7 @@ struct ChromiumSidebar: View {
         let siblings = tabs.filter { $0.pinned == pinned && (!pinned || $0.folder == folder) }
         if !drag.fromFavorites {
             drag.preview = TabReorderPreview(id: drag.id, order: siblings.map(\.id), frames: tabFrames,
-                                             center: drag.center, grid: false)
+                                             center: drag.center, grid: true)
             if let preview = drag.preview { return .sidebar(zone: zone, before: preview.before) }
         }
         let before = siblings.first { tab in tabFrames[tab.id].map { y < $0.midY } ?? false }
@@ -653,7 +672,7 @@ struct ChromiumSidebar: View {
         return tabFrames[Self.newTabKey].map { line($0.maxY + 1.5, $0) }
     }
 
-    private func tabDragGesture(_ id: Int, fromFavorites: Bool, indent: CGFloat = 0) -> some Gesture {
+    private func tabDragGesture(_ id: Int, fromFavorites: Bool, compact: Bool = false) -> some Gesture {
         // Rows inside the pager report locations in the active page's space.
         func location(_ point: CGPoint) -> CGPoint {
             let origin = fromFavorites ? .zero : pagerOrigin
@@ -671,7 +690,7 @@ struct ChromiumSidebar: View {
                     let start = location(value.startLocation)
                     drag = TabDrag(id: id, fromFavorites: fromFavorites,
                                    grab: CGSize(width: start.x - frame.minX, height: start.y - frame.minY),
-                                   sourceFrame: frame, indent: indent, pointer: location(value.location))
+                                   sourceFrame: frame, compact: compact, pointer: location(value.location))
                 }
                 drag.pointer = location(value.location)
                 let target: TabDropTarget
@@ -1005,6 +1024,7 @@ struct ChromiumSidebar: View {
     private var trackingArea: NSTrackingArea?
     private var lastGeometryReport = ""
     private var windowDragStart: (pointer: NSPoint, origin: NSPoint)?
+    private var didDragWindow = false
     init(model: ChromiumSidebarModel) {
         self.model = model
         super.init(rootView: ChromiumSidebarHeader(model: model))
@@ -1042,6 +1062,7 @@ struct ChromiumSidebar: View {
         }
         // Chromium forwards events through its own frame view. Track the
         // AppKit drag here instead of asking that frame to start another loop.
+        didDragWindow = false
         windowDragStart = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
     }
     override func mouseDragged(with event: NSEvent) {
@@ -1050,12 +1071,20 @@ struct ChromiumSidebar: View {
             return
         }
         let pointer = window.convertPoint(toScreen: event.locationInWindow)
+        guard didDragWindow || hypot(pointer.x - start.pointer.x, pointer.y - start.pointer.y) >= 3 else { return }
+        didDragWindow = true
         window.setFrameOrigin(NSPoint(x: start.origin.x + pointer.x - start.pointer.x,
                                       y: start.origin.y + pointer.y - start.pointer.y))
     }
     override func mouseUp(with event: NSEvent) {
-        if windowDragStart != nil { windowDragStart = nil }
-        else { super.mouseUp(with: event) }
+        guard windowDragStart != nil else {
+            super.mouseUp(with: event)
+            return
+        }
+        windowDragStart = nil
+        guard !didDragWindow, isWindowDragPoint(event.locationInWindow),
+              let window, !window.styleMask.contains(.fullScreen), let screen = window.screen else { return }
+        window.setFrame(screen.visibleFrame, display: true)
     }
     @available(*, unavailable) required init(rootView: ChromiumSidebarHeader) { fatalError() }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -1577,4 +1606,47 @@ struct SpaceSwipeVelocity {
 @_cdecl("BarkSwiftSidebarShowPreferences")
 @MainActor func barkSwiftSidebarShowPreferences(_ handle: UnsafeMutableRawPointer) {
     Unmanaged<ChromiumHostingView>.fromOpaque(handle).takeUnretainedValue().model.showPreferences()
+}
+
+/// Lays tab rows out in a line. A pair splits the width at `ratio`, so a split
+/// view's rows match its pages; other counts share the width equally.
+struct SplitRowLayout: Layout {
+    var ratio: Double
+    var spacing: CGFloat
+    private static let minimumWidth: CGFloat = 40
+
+    var animatableData: Double {
+        get { ratio }
+        set { ratio = newValue }
+    }
+
+    private func widths(total: CGFloat, count: Int) -> [CGFloat] {
+        guard count > 0 else { return [] }
+        let available = max(0, total - spacing * CGFloat(count - 1))
+        guard count == 2 else { return Array(repeating: available / CGFloat(count), count: count) }
+        let floor = min(Self.minimumWidth, available / 2)
+        let first = min(max(available * CGFloat(ratio), floor), available - floor)
+        return [first, available - first]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let total = proposal.width, total.isFinite else {
+            // Unconstrained: size to the rows' own widths, like an HStack.
+            let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+            let width = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, subviews.count - 1))
+            return CGSize(width: width, height: sizes.map(\.height).max() ?? 0)
+        }
+        let height = zip(subviews, widths(total: total, count: subviews.count))
+            .map { $0.sizeThatFits(ProposedViewSize(width: $1, height: proposal.height)).height }.max() ?? 0
+        return CGSize(width: total, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths(total: bounds.width, count: subviews.count)) {
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width + spacing
+        }
+    }
 }

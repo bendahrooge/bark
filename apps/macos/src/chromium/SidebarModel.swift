@@ -100,7 +100,11 @@ enum AddressDisposition {
         // Keep the highlighted row if it is still present; otherwise clear it.
         selectedSuggestion = previous.flatMap { id in suggestions.firstIndex { $0.listID == id } }
         if selectedSuggestion == nil {
-            selectedSuggestion = CommandBarSelection.initialSelection(query: result.query, suggestions: suggestions)
+            if addressDisposition == .newTab, address.isEmpty, result.query.isEmpty {
+                selectedSuggestion = suggestions.firstIndex(where: \.isTab)
+            } else {
+                selectedSuggestion = CommandBarSelection.initialSelection(query: result.query, suggestions: suggestions)
+            }
         }
     }
 
@@ -239,7 +243,12 @@ enum AddressDisposition {
                 // Undo or opening a tab immediately returns the list to live rows.
                 clearingTabs = []
             }
-            snapshot = decoded
+            if !changedProfile && clearingTabs.isEmpty && !reduceSpaceMotion() && Self.onlyRemovedRows(from: snapshot, to: decoded) {
+                // The rows below a closed tab spring up into its place.
+                withAnimation(Self.rowRemovalAnimation) { snapshot = decoded }
+            } else {
+                snapshot = decoded
+            }
         }
         if changedProfile || activeSpace?.theme != nil {
             theme = isIncognito ? .gray : SpaceTheme(rawValue: activeSpace?.theme ?? UserDefaults.standard.string(forKey: settingsKey("theme")) ?? "gray") ?? .gray
@@ -278,6 +287,17 @@ enum AddressDisposition {
             address = active?.isBlank == true ? "" : active?.url ?? ""
         }
         previousActiveID = active?.id
+    }
+
+    static let rowRemovalAnimation = Animation.spring(response: 0.34, dampingFraction: 0.74)
+
+    /// True when the new snapshot only drops sidebar rows, leaving the rest in order.
+    static func onlyRemovedRows(from old: ChromiumSnapshot, to new: ChromiumSnapshot) -> Bool {
+        let before = old.sidebarTabs.map(\.rowID), after = new.sidebarTabs.map(\.rowID)
+        guard after.count < before.count else { return false }
+        var remaining = after[...]
+        for id in before where id == remaining.first { remaining.removeFirst() }
+        return remaining.isEmpty
     }
 
     private func settingsKey(_ suffix: String) -> String { "BarkChromium.\(snapshot.profile).\(suffix)" }
@@ -384,6 +404,7 @@ enum AddressDisposition {
             if valid != false, let encoded, FaviconCache.image(encoded) != nil { return .favicon(encoded) }
             return .globe
         }
+        if address.isEmpty && addressDisposition == .newTab { return .search }
         if let index = selectedSuggestion, suggestions.indices.contains(index) {
             let suggestion = suggestions[index]
             if suggestion.isCommand { return .command(suggestion.symbol ?? "command") }
@@ -514,8 +535,9 @@ enum AddressDisposition {
     func copyLink(_ tab: ChromiumTab, markdown: Bool = false) {
         guard !tab.isBlank else { return }
         let title = tab.displayTitle.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
-        ToastPresenter.shared.copyLink(markdown ? "[\(title)](\(tab.url))" : tab.url, markdown: markdown,
-                                      over: hostView?.window, tint: theme.accent)
+        let url = Navigation.shareableURL(tab.url)
+        ToastPresenter.shared.copyLink(markdown ? "[\(title)](\(url))" : url, markdown: markdown,
+                                      cleaned: url != tab.url, over: hostView?.window, tint: theme.accent)
     }
 
     /// The tab list Chromium sent for the Control-Tab switcher.

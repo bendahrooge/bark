@@ -61,12 +61,15 @@ struct PeekEntrance {
     // Let the render server present the same motion on the live page and the
     // rounded surface behind it without resizing the Chromium compositor.
     fileprivate static func animate(_ layer: CALayer, page: NSRect?, startTime: CFTimeInterval,
-                                    opacity: KeyPath<PeekEntrance, CGFloat>) {
+                                    opacity: KeyPath<PeekEntrance, CGFloat>?) {
         let samples = (0...40).map { PeekEntrance(elapsed: duration * Double($0) / 40) }
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = samples.map { NSNumber(value: Double($0[keyPath: opacity])) }
-        fade.duration = duration
-        var animations: [CAAnimation] = [fade]
+        var animations: [CAAnimation] = []
+        if let opacity {
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = samples.map { NSNumber(value: Double($0[keyPath: opacity])) }
+            fade.duration = duration
+            animations.append(fade)
+        }
         if let page {
             let spring = CAKeyframeAnimation(keyPath: "transform")
             spring.values = samples.map { NSValue(caTransform3D: $0.transform(on: layer, page: page)) }
@@ -225,6 +228,8 @@ struct LittleWindowSpace: Decodable, Equatable {
 
 @MainActor private final class LittleWindowHeader: NSView {
     static let height: CGFloat = 46
+    let back = LittleHeaderButton("Back", action: "back", help: "Back", symbol: "chevron.left")
+    let forward = LittleHeaderButton("Forward", action: "forward", help: "Forward", symbol: "chevron.right")
     let address = LittleHeaderButton("Address", action: "editAddress", help: "Search or enter a URL (⌘L)")
     let siteInfo = LittleHeaderButton("SiteInfo", action: "siteInfo", help: "Site information")
     let extensions = LittleHeaderButton("Extensions", action: "extensions", help: "Extensions", symbol: "puzzlepiece.extension")
@@ -237,6 +242,7 @@ struct LittleWindowSpace: Decodable, Equatable {
     private var spaces: [LittleWindowSpace] = []
     private var site = ""
     private var security = ""
+    private var navigationStart: CGFloat = 0
     private var fieldRect = NSRect.zero
     private var actionRect = NSRect.zero
     private var keycap = NSRect.zero
@@ -251,7 +257,7 @@ struct LittleWindowSpace: Decodable, Equatable {
         setAccessibilityElement(true)
         setAccessibilityRole(.toolbar)
         setAccessibilityLabel("Little window")
-        for button in [address, siteInfo, extensions, copy, open, choose] {
+        for button in [back, forward, address, siteInfo, extensions, copy, open, choose] {
             addSubview(button)
             button.target = self
             button.action = #selector(pressed(_:))
@@ -259,7 +265,7 @@ struct LittleWindowSpace: Decodable, Equatable {
         address.cell?.lineBreakMode = .byTruncatingHead
         choose.image = LittleHeaderButton.symbol("chevron.down", size: 11)
         choose.menu = NSMenu(title: "Open in Space")
-        setPage(site: "", security: "", description: "", canShowSiteInfo: false)
+        setPage(site: "", security: "", description: "", canShowSiteInfo: false, canGoBack: false, canGoForward: false)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
@@ -290,7 +296,10 @@ struct LittleWindowSpace: Decodable, Equatable {
         needsDisplay = true
     }
 
-    func setPage(site: String, security: String, description: String, canShowSiteInfo: Bool) {
+    func setPage(site: String, security: String, description: String, canShowSiteInfo: Bool,
+                 canGoBack: Bool, canGoForward: Bool) {
+        back.isEnabled = canGoBack
+        forward.isEnabled = canGoForward
         self.site = site
         self.security = security
         address.toolTip = site.isEmpty ? "Search or enter a URL (⌘L)" : site + " · Edit address (⌘L)"
@@ -316,7 +325,13 @@ struct LittleWindowSpace: Decodable, Equatable {
         let captionEnd = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
             .compactMap { window?.standardWindowButton($0) }.filter { !$0.isHidden }
             .map { convert($0.bounds, from: $0).maxX }.max() ?? 68
-        let start = max(80, captionEnd + 13)
+        navigationStart = max(80, captionEnd + 13)
+        back.frame = NSRect(x: navigationStart, y: top + 2, width: 27, height: 27)
+        forward.frame = back.frame.offsetBy(dx: 29, dy: 0)
+        for button in [back, forward] {
+            button.contentTintColor = button.isEnabled ? secondary : secondary.withAlphaComponent(0.3)
+        }
+        let start = forward.frame.maxX + 7
         let end = bounds.width - 7
         let title = active?.displayName ?? "Bark"
         let promotion = "Open in " + title
@@ -404,7 +419,7 @@ struct LittleWindowSpace: Decodable, Equatable {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         // AppKit owns the traffic lights and their surrounding drag area.
-        guard convert(point, from: superview).x >= fieldRect.minX else { return nil }
+        guard convert(point, from: superview).x >= navigationStart else { return nil }
         return super.hitTest(point)
     }
 
@@ -468,6 +483,11 @@ struct LittleWindowSpace: Decodable, Equatable {
     private var freshAddressActivation: NSObjectProtocol?
     private var backdrop: PeekBackdrop?
     private var entranceSurface: PeekEntranceSurface?
+    // A new page stays hidden over its card until Chromium reports its first
+    // real paint, so the preview never shows a blank page or a mismatched edge.
+    private var pageHeld = false
+    private var revealEnds: CFTimeInterval = 0
+    private static let revealDuration: TimeInterval = 0.2
     private var animationFrame: NSRect?
     private var attachedToOwner = false
     private var dismissalRequested = false
@@ -498,6 +518,7 @@ struct LittleWindowSpace: Decodable, Equatable {
          activeSpace: String? = nil, spaces: [LittleWindowSpace] = [],
          context: UnsafeMutableRawPointer?, callback: ChromiumCommand?,
          waitForFirstPaint: Bool = false,
+         holdPageUntilPaint: Bool = false,
          pageColor: NSColor = .white,
          reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
         self.window = window
@@ -550,6 +571,7 @@ struct LittleWindowSpace: Decodable, Equatable {
             self.panel = panel
             let springIn = !reduceMotion()
             if springIn { entrance = .prepared }
+            pageHeld = springIn && holdPageUntilPaint
             attachPeek(to: owner, window: window, springIn: springIn, pageColor: pageColor)
             window.addChildWindow(panel, ordered: .above)
             if springIn {
@@ -606,8 +628,10 @@ struct LittleWindowSpace: Decodable, Equatable {
         if !visible { littleControls?.endEditing() }
     }
 
-    func setSite(_ site: String, security: String, description: String, canShowSiteInfo: Bool) {
-        littleControls?.setPage(site: site, security: security, description: description, canShowSiteInfo: canShowSiteInfo)
+    func setSite(_ site: String, security: String, description: String, canShowSiteInfo: Bool,
+                 canGoBack: Bool = false, canGoForward: Bool = false) {
+        littleControls?.setPage(site: site, security: security, description: description, canShowSiteInfo: canShowSiteInfo,
+                                canGoBack: canGoBack, canGoForward: canGoForward)
     }
 
     func anchorX(extensions: Bool) -> Double {
@@ -749,9 +773,9 @@ struct LittleWindowSpace: Decodable, Equatable {
             if animationFrame != layout.page {
                 animationFrame = layout.page
                 if let page = window.contentView, let layer = page.layer {
-                    page.alphaValue = 1
+                    page.alphaValue = pageHeld ? 0 : 1
                     layer.transform = CATransform3DIdentity
-                    PeekEntrance.animate(layer, page: layout.page, startTime: started, opacity: \.pageOpacity)
+                    PeekEntrance.animate(layer, page: layout.page, startTime: started, opacity: pageHeld ? nil : \.pageOpacity)
                 }
                 if let surface = entranceSurface {
                     surface.setPageFrame(layout.page)
@@ -764,7 +788,7 @@ struct LittleWindowSpace: Decodable, Equatable {
                 }
             }
         } else {
-            window.contentView?.alphaValue = entrance?.pageOpacity ?? 1
+            window.contentView?.alphaValue = pageHeld ? 0 : entrance?.pageOpacity ?? 1
             if let layer = window.contentView?.layer {
                 layer.transform = entrance?.transform(on: layer, page: layout.page) ?? CATransform3DIdentity
             }
@@ -837,8 +861,37 @@ struct LittleWindowSpace: Decodable, Equatable {
         window?.hasShadow = true
     }
 
+    /// Fades the live page in over its card once Chromium has painted it.
+    func revealPage() {
+        guard pageHeld else { return }
+        pageHeld = false
+        guard case .idle = promotion, let page = window?.contentView, let layer = page.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if case let .playing(started) = entrance, let frame = animationFrame {
+            // Keep the spring's motion; only its opacity changes.
+            layer.removeAnimation(forKey: "BarkPeekEntrance")
+            PeekEntrance.animate(layer, page: frame, startTime: started, opacity: nil)
+        }
+        page.alphaValue = 1
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = Self.revealDuration
+        fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+        layer.add(fade, forKey: "BarkPeekReveal")
+        CATransaction.commit()
+        revealEnds = CACurrentMediaTime() + Self.revealDuration
+        window?.invalidateShadow()
+        // The card stays behind the page until the page is fully opaque.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.revealDuration + 0.02) { [weak self] in
+            self?.removePaintedEntranceSurface()
+        }
+    }
+
     private func removePaintedEntranceSurface() {
-        guard case .settled = entrance, (window?.alphaValue ?? 0) > 0 else { return }
+        guard !pageHeld, case .settled = entrance, (window?.alphaValue ?? 0) > 0,
+              CACurrentMediaTime() >= revealEnds else { return }
         entranceSurface?.removeFromSuperview()
         entranceSurface = nil
     }
@@ -865,7 +918,8 @@ struct LittleWindowSpace: Decodable, Equatable {
                 switch command {
                 case "chooseSpace": littleControls.showMenu()
                 case "expand": dispatchCommand(littleControls.defaultCommand)
-                case "copyURL", "editAddress", "newLittleWindow", "siteInfo", "extensions": dispatchCommand(command)
+                case "back", "forward", "copyURL", "editAddress", "newLittleWindow", "siteInfo", "extensions":
+                    dispatchCommand(command)
                 default:
                     if command.hasPrefix("expand:") { dispatchCommand(command) }
                 }
@@ -936,7 +990,8 @@ struct LittleWindowSpace: Decodable, Equatable {
 
     func copyURL(_ url: String) {
         guard let window else { return }
-        ToastPresenter.shared.copyLink(url, over: window)
+        let shared = Navigation.shareableURL(url)
+        ToastPresenter.shared.copyLink(shared, cleaned: shared != url, over: window)
     }
 
     private func dispatchCommand(_ command: String) {
@@ -950,6 +1005,7 @@ struct LittleWindowSpace: Decodable, Equatable {
         let backdropAlpha = backdrop?.layer?.presentation().map { CGFloat($0.opacity) } ?? backdrop?.alphaValue ?? 1
         endFrameUpdates()
         clearEntranceAnimations()
+        pageHeld = false
         entranceSurface?.removeFromSuperview()
         entranceSurface = nil
         guard !reduceMotion(), let window, window.isVisible, let owner, promotionViewport != nil else {
@@ -1023,6 +1079,12 @@ struct LittleWindowSpace: Decodable, Equatable {
         panel?.alphaValue = 1
         backdrop?.alphaValue = 1
         place()
+    }
+
+    /// What Chromium shows before a page paints, so its card matches.
+    static func blankPageColor(for window: NSWindow) -> NSColor {
+        let dark = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return dark ? NSColor(srgbRed: 0.176, green: 0.184, blue: 0.208, alpha: 1) : .white
     }
 
     func setCanSplit(_ enabled: Bool) {
@@ -1111,6 +1173,9 @@ private struct PopupConfiguration: Decodable {
     let security: String?
     let securityDescription: String?
     let canShowSiteInfo: Bool?
+    let awaitPaint: Bool?
+    let canGoBack: Bool?
+    let canGoForward: Bool?
 
     static func decode(_ json: UnsafePointer<CChar>) -> Self? {
         try? JSONDecoder().decode(Self.self, from: Data(String(cString: json).utf8))
@@ -1128,9 +1193,12 @@ private struct PopupConfiguration: Decodable {
     let color = config.backgroundColor.flatMap { SpaceGradientCanvas.isColor($0) ? SpaceGradientCanvas.nsColor($0) : nil }
     let chrome = PopupChrome(window: popup, owner: ownerWindow, viewport: viewportView, kind: config.kind ?? "peek",
                              canSplit: config.canSplit ?? false, activeSpace: config.activeSpace, spaces: config.spaces ?? [],
-                             context: context, callback: callback, waitForFirstPaint: true, pageColor: color ?? .white)
+                             context: context, callback: callback, waitForFirstPaint: true,
+                             holdPageUntilPaint: config.awaitPaint ?? false,
+                             pageColor: color ?? PopupChrome.blankPageColor(for: ownerWindow ?? popup))
     chrome.setSite(config.site ?? "", security: config.security ?? "", description: config.securityDescription ?? "",
-                   canShowSiteInfo: config.canShowSiteInfo ?? false)
+                   canShowSiteInfo: config.canShowSiteInfo ?? false,
+                   canGoBack: config.canGoBack ?? false, canGoForward: config.canGoForward ?? false)
     return Unmanaged.passRetained(chrome).toOpaque()
 }
 
@@ -1139,7 +1207,8 @@ private struct PopupConfiguration: Decodable {
     guard let config = PopupConfiguration.decode(json) else { return }
     Unmanaged<PopupChrome>.fromOpaque(handle).takeUnretainedValue().setSite(
         config.site ?? "", security: config.security ?? "", description: config.securityDescription ?? "",
-        canShowSiteInfo: config.canShowSiteInfo ?? false)
+        canShowSiteInfo: config.canShowSiteInfo ?? false,
+                   canGoBack: config.canGoBack ?? false, canGoForward: config.canGoForward ?? false)
 }
 
 @_cdecl("BarkSwiftPopupAnchorX")
@@ -1151,6 +1220,11 @@ private struct PopupConfiguration: Decodable {
 @MainActor func barkSwiftPopupSetSpaces(_ handle: UnsafeMutableRawPointer, _ json: UnsafePointer<CChar>) {
     guard let config = PopupConfiguration.decode(json), let spaces = config.spaces else { return }
     Unmanaged<PopupChrome>.fromOpaque(handle).takeUnretainedValue().setSpaces(activeID: config.activeSpace, spaces: spaces)
+}
+
+@_cdecl("BarkSwiftPopupRevealPage")
+@MainActor func barkSwiftPopupRevealPage(_ handle: UnsafeMutableRawPointer) {
+    Unmanaged<PopupChrome>.fromOpaque(handle).takeUnretainedValue().revealPage()
 }
 
 @_cdecl("BarkSwiftPopupBeginEntrance")

@@ -37,7 +37,7 @@ struct TabLoadingDot: View {
 struct ChromiumTabRow: View {
     @ObservedObject var model: ChromiumSidebarModel
     let tab: ChromiumTab
-    var indent: CGFloat = 0
+    var compact = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
@@ -177,7 +177,7 @@ struct ChromiumTabRow: View {
         if tab.audible == true || tab.muted == true {
             Button { model.send("mute", id: tab.id) } label: {
                 Image(systemName: tab.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.system(size: 10)).frame(width: 22, height: 24)
+                    .font(.system(size: 10)).frame(width: 24, height: 24)
             }.buttonStyle(SidebarButtonStyle()).foregroundStyle(.secondary)
                 .help(muteLabel).accessibilityLabel(muteLabel)
         }
@@ -202,14 +202,14 @@ struct ChromiumTabRow: View {
     }
 
     private var row: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: compact ? 4 : 9) {
             leading
             titleView
-            trailing
-        }.padding(.leading, 11 + indent).padding(.trailing, 12).frame(height: 36)
-            .overlay(alignment: .trailing) {
-                if tab.loading { TabLoadingDot().padding(.trailing, 7) }
+            HStack(spacing: 2) {
+                trailing
+                if tab.loading { TabLoadingDot() }
             }
+        }.padding(.leading, compact ? 6 : 11).padding(.trailing, compact ? 3 : 6).frame(height: 36)
             .background {
                 if tab.active {
                     SidebarSelectionBackground(tint: model.theme.accent)

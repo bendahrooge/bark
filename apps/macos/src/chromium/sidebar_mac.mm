@@ -209,6 +209,7 @@ void BarkSwiftSidebarSuggestions(void*, const char*);
 void BarkSwiftSidebarSwitcher(void*, const char*);
 void* BarkSwiftPopupAttach(void*, void*, void*, const char*, void*, void (*)(void*, const char*));
 void BarkSwiftPopupBeginEntrance(void*);
+void BarkSwiftPopupRevealPage(void*);
 void BarkSwiftPopupPerformControl(void*, const char*);
 void BarkSwiftPopupSetCanSplit(void*, bool);
 void BarkSwiftPopupSetSpaces(void*, const char*);
@@ -336,10 +337,10 @@ constexpr NSString* kPeekDisabled = @"BarkChromium.PeekDisabled";
 constexpr NSString* kLittleWindowDisabled = @"BarkChromium.LittleWindowDisabled";
 constexpr NSString* kGlobalLittleShortcut = @"BarkChromium.GlobalLittleShortcut";
 // Unpinned tabs not shown for this long move to their space's archive.
-// Bark archives tabs after 12 hours by default. Zero disables automatic archiving.
+// Automatic archiving is off (zero) until the user picks a time.
 int ArchiveAfterHours() {
   NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
-  if (![defaults objectForKey:kArchiveAfterHours]) return 12;
+  if (![defaults objectForKey:kArchiveAfterHours]) return 0;
   return static_cast<int>(std::clamp<NSInteger>([defaults integerForKey:kArchiveAfterHours], 0, 24 * 365));
 }
 bool PeekEnabled() { return ![NSUserDefaults.standardUserDefaults boolForKey:kPeekDisabled]; }
@@ -482,6 +483,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     Instances().push_back(this);
     PinnedTabCloser() = &HandlePinnedClose;
     NewTabComposer() = &ComposeNewTab;
+    NewWindowComposer() = &ComposeNewWindow;
     PreferencesPresenter() = &ShowNativePreferences;
     NavigationThrottles() = &AddPeekThrottle;
     NewContentsPeek() = &PeekNewContents;
@@ -542,6 +544,10 @@ class SidebarMac::Impl : public TabStripModelObserver,
     SyncGlobalLittleShortcut();
     StartSpaceTestDriver(base::BindRepeating(&Impl::TestRequest));
     QueueSnapshot();
+    // Only the command that created this window may treat it as new.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+        base::BindOnce([](base::WeakPtr<Impl> self) { if (self) self->just_created_ = false; },
+                       weak_factory_.GetWeakPtr()));
   }
 
   ~Impl() override {
@@ -740,6 +746,18 @@ class SidebarMac::Impl : public TabStripModelObserver,
       return true;
     }
     return false;
+  }
+
+  // New Window and New Incognito Window open straight into the composer,
+  // unless session restore filled the window with pages.
+  static void ComposeNewWindow() {
+    if (Instances().empty()) return;
+    Impl* host = Instances().back();
+    if (!host->just_created_ || !host->tabs_ || host->tabs_->closing_all()) return;
+    host->just_created_ = false;
+    auto* contents = host->tabs_->GetActiveWebContents();
+    if (!contents || !IsBlankPage(contents->GetVisibleURL())) return;
+    ComposeNewTab(host->view_->browser());
   }
 
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange& change,
@@ -2221,8 +2239,24 @@ class SidebarMac::Impl : public TabStripModelObserver,
     base::CallbackListSubscription closed;
     raw_ptr<Impl> owner = nullptr;
     std::string destinations_json;
+
+    // Calls back once the page first shows real content, or its renderer fails.
+    struct FirstPaintWatch : public content::WebContentsObserver {
+      FirstPaintWatch(content::WebContents* contents, base::OnceClosure painted)
+          : WebContentsObserver(contents), painted_(std::move(painted)) {}
+      void DidFirstVisuallyNonEmptyPaint() override { Fire(); }
+      void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override { Fire(); }
+      void WebContentsDestroyed() override { Fire(); }
+      void Fire() {
+        if (painted_) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(painted_));
+      }
+      base::OnceClosure painted_;
+    };
+    std::unique_ptr<FirstPaintWatch> first_paint;
+
     base::WeakPtrFactory<Popup> commands{this};
     base::WeakPtrFactory<Popup> entrance_callbacks{this};
+    base::WeakPtrFactory<Popup> reveal_callbacks{this};
 
     base::DictValue SiteState() const {
       base::DictValue state;
@@ -2243,6 +2277,9 @@ class SidebarMac::Impl : public TabStripModelObserver,
           security == security_state::SECURE ? "secure" : "neutral");
       state.Set("securityDescription", location ? base::UTF16ToUTF8(location->GetSecureAccessibilityText()) : "");
       state.Set("canShowSiteInfo", !site.empty());
+      auto* page = browser ? browser->GetTabStripModel()->GetActiveWebContents() : nullptr;
+      state.Set("canGoBack", page && page->GetController().CanGoBack());
+      state.Set("canGoForward", page && page->GetController().CanGoForward());
       return state;
     }
 
@@ -2260,6 +2297,22 @@ class SidebarMac::Impl : public TabStripModelObserver,
     void BeginEntrance() {
       entrance_callbacks.InvalidateWeakPtrs();
       if (swift) BarkSwiftPopupBeginEntrance(swift);
+    }
+
+    // Peek keeps a new page hidden over its card until it has painted, so it
+    // fades in with content instead of showing a blank page first.
+    void AwaitFirstPagePaint(content::WebContents* contents) {
+      auto reveal = [](base::WeakPtr<Popup> popup) { if (popup) popup->RevealPage(); };
+      first_paint = std::make_unique<FirstPaintWatch>(
+          contents, base::BindOnce(reveal, reveal_callbacks.GetWeakPtr()));
+      // A slow server still gets its blank page shown rather than an empty card.
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE,
+          base::BindOnce(reveal, reveal_callbacks.GetWeakPtr()), base::Milliseconds(1500));
+    }
+    void RevealPage() {
+      reveal_callbacks.InvalidateWeakPtrs();
+      first_paint.reset();
+      if (swift) BarkSwiftPopupRevealPage(swift);
     }
 
     void AwaitFirstWindowFrame() {
@@ -2699,6 +2752,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
     base::DictValue config = peek ? base::DictValue() : LittleDestinations(browser->GetProfile(), record->space);
     if (!peek) config.Merge(record->SiteState());
     config.Set("kind", record->kind);
+    const bool await_paint = peek && !contents->CompletedFirstVisuallyNonEmptyPaint();
+    config.Set("awaitPaint", await_paint);
     if (peek) {
       if (auto* surface = contents->GetRenderWidgetHostView()) {
         if (auto color = surface->GetBackgroundColor(); color && SkColorGetA(*color) == 255)
@@ -2724,6 +2779,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       auto* view = BrowserView::GetBrowserViewForBrowser(browser);
       if (peek) {
         view->SetProperty(kBarkPeek, true);
+        if (await_paint) record->AwaitFirstPagePaint(contents);
       } else {
         for (bool extensions : {false, true}) {
           views::View* anchor = view->AddChildView(std::make_unique<LittleWindowAnchor>(
@@ -2760,6 +2816,10 @@ class SidebarMac::Impl : public TabStripModelObserver,
       if (page && !IsBlankPage(page->GetVisibleURL())) {
         BarkSwiftPopupCopyURL(record->swift, page->GetVisibleURL().spec().c_str());
       }
+    } else if (record->kind == "little" && command == "back" && page) {
+      if (page->GetController().CanGoBack()) page->GetController().GoBack();
+    } else if (record->kind == "little" && command == "forward" && page) {
+      if (page->GetController().CanGoForward()) page->GetController().GoForward();
     } else if (record->kind == "little" && command == "focusPage" && page) {
       page->Focus();
     } else if (record->kind == "little" && command == "newLittleWindow") {
@@ -3646,6 +3706,10 @@ class SidebarMac::Impl : public TabStripModelObserver,
       tab.Set("split", split->ToString());
       const int current = tabs_->active_index();
       tab.Set("splitActive", tabs_->ContainsIndex(current) && tabs_->GetSplitForTab(current) == split);
+      // The sidebar sizes the pair like the pages, following the divider.
+      const auto* visuals = tabs_->GetSplitData(*split)->visual_data();
+      if (visuals->split_layout() == split_tabs::SplitTabLayout::kSideBySide)
+        tab.Set("splitRatio", visuals->split_ratio());
     }
     tab.Set("faviconValid", !favicon.empty());
     if (!favicon.empty()) tab.Set("favicon", std::move(favicon));
@@ -5414,6 +5478,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
   // Space presentation; see BeginReveal().
   bool concealed_ = false;
   bool revealing_ = false;
+  // True until the task that created this window finishes.
+  bool just_created_ = true;
   bool reveal_ready_ = false;
   base::TimeTicks reveal_not_before_;
   std::vector<base::WeakPtr<Impl>> reveal_outgoing_;

@@ -9,12 +9,12 @@ import BarkCore
     private var panel: NSPanel?
     private var generation = 0
 
-    func copyLink(_ link: String, markdown: Bool = false, over window: NSWindow?, tint: Color = .accentColor) {
+    func copyLink(_ link: String, markdown: Bool = false, cleaned: Bool = false, over window: NSWindow?, tint: Color = .accentColor) {
         guard !link.isEmpty else { return }
         let destination = testCopyPasteboard ?? .general
         destination.clearContents()
         guard destination.setString(link, forType: .string) else { return }
-        let text = markdown ? "Copied link as Markdown" : "URL copied"
+        let text = (markdown ? "Copied link as Markdown" : "URL copied") + (cleaned ? " · trackers removed" : "")
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         guard let window, window.isVisible else { return }

@@ -26,6 +26,16 @@ import Foundation
     retained.keepVisibleAfterClose = false
     precondition(ChromiumFolderTree.entries(folders: collapsed, tabs: [retained, sibling]).map(\.id) == ["folder:root"],
                  "The collapsed folder returns to its normal contents when the close exception clears")
+    var pair = Array(tabs.prefix(2))
+    for index in pair.indices {
+        pair[index].folder = "root"
+        pair[index].split = "pair"
+        pair[index].splitActive = true
+    }
+    for tree in [folders, collapsed, []] {
+        let rows = ChromiumFolderTree.entries(folders: tree, tabs: pair + [tabs[2]])
+        precondition(rows.filter { !$0.tabs.isEmpty }.map { $0.tabs.map(\.id) } == [[1, 2], [3]])
+    }
     let malformed = [ChromiumFolder(id: "a", name: "A", parent: "b"), ChromiumFolder(id: "b", name: "B", parent: "a"),
                      ChromiumFolder(id: "orphan", name: "Orphan", parent: "missing")]
     let recovered = ChromiumFolderTree.entries(folders: malformed, tabs: [])

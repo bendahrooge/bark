@@ -6,6 +6,8 @@ import plistlib
 import subprocess
 import tempfile
 
+from cleanup_macos import prune_after_build
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -63,10 +65,14 @@ def package(source, destination, identity):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=ROOT / '.deps/chromium-source/src/out/Bark-mac-arm64/Bark-dev.app')
-    parser.add_argument('--output', type=Path, default=ROOT / 'release/chromium-development/Bark-dev.app')
+    parser.add_argument('--output', type=Path, default=ROOT / 'release.noindex/chromium-development/Bark-dev.app')
     parser.add_argument('--identity', required=True, help='Existing development signing identity; use - only for disposable ad-hoc tests')
+    parser.add_argument('--keep-old-builds', action='store_true',
+                        help='Do not move older Bark builds in this checkout to Trash afterwards')
     args = parser.parse_args()
     package(args.source, args.output, args.identity)
+    if not args.keep_old_builds:
+        prune_after_build(args.output)
 
 
 if __name__ == '__main__':

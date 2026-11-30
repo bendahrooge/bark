@@ -91,7 +91,7 @@ try {
   let state = await waitFor(state => !!visible(state)?.activeSpaceId, 'initial window');
   const windowId = visible(state).windowId;
   const features = visible(state).features;
-  assert.deepEqual(features, {archiveAfterHours: 12, peek: true, littleWindow: true, globalLittleShortcut: false, autoPictureInPicture: true});
+  assert.deepEqual(features, {archiveAfterHours: 0, peek: true, littleWindow: true, globalLittleShortcut: false, autoPictureInPicture: true});
   const registration = await command('testLittleShortcutRegistration', {windowId});
   for (const check of ['reserved', 'conflict', 'retrySucceeded', 'released']) {
     assert.equal(registration[check], true, 'Global Little shortcut registration: ' + check);
@@ -380,7 +380,8 @@ try {
   assert.ok(order.indexOf(base + '/recent-b') < order.indexOf(base + '/recent-a'), 'Recent tabs come first');
   report.checks.push('Control-Tab lists tabs most recently shown first');
 
-  // Automatic archiving.
+  // Automatic archiving (off by default; turn it on for the check).
+  await command('setArchiveAfter', {windowId: restoredWindow, text: '12'});
   state = await command();
   const old = tabWith(state, '/recent-a').id;
   await command('testAgeTab', {windowId: restoredWindow, id: old, hours: 13});
@@ -396,7 +397,6 @@ try {
   state = await command();
   assert.ok(tabWith(state, '/recent-b'), 'Never archives nothing');
   assert.equal(visible(state).features.archiveAfterHours, 0);
-  await command('setArchiveAfter', {windowId: restoredWindow, text: '12'});
   report.checks.push('Unpinned tabs not shown for the chosen time move to the archive; pins stay; Never turns it off');
 
   // Space gradient and grain.

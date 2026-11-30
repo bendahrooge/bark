@@ -54,7 +54,7 @@ def main():
     parser.add_argument('--publish', action='store_true')
     args = parser.parse_args()
     config = read_config()
-    downloads = args.downloads or ROOT / 'release' / f'v{args.version}' / 'downloads'
+    downloads = args.downloads or ROOT / 'release.noindex' / f'v{args.version}' / 'downloads'
     files, manifest = validate_downloads(downloads, config, args.version, args.build)
     if not args.notes.is_file():
         parser.error('Release notes file does not exist')

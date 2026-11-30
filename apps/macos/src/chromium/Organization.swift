@@ -6,10 +6,10 @@ import SwiftUI
 enum ChromiumFolderTree {
     struct Entry: Identifiable {
         let folder: ChromiumFolder?
-        let tab: ChromiumTab?
+        var tabs: [ChromiumTab]
         let depth: Int
         let count: Int
-        var id: String { folder.map { "folder:" + $0.id } ?? "tab:\(tab!.rowID)" }
+        var id: String { folder.map { "folder:" + $0.id } ?? "tab:\(tabs[0].rowID)" }
     }
 
     static func descendants(of id: String, folders: [ChromiumFolder]) -> Set<String> {
@@ -38,13 +38,18 @@ enum ChromiumFolderTree {
         var visited = Set<String>(), emittedTabs = Set<Int>(), result: [Entry] = []
         func appendTab(_ tab: ChromiumTab, depth: Int) {
             guard emittedTabs.insert(tab.id).inserted else { return }
-            result.append(Entry(folder: nil, tab: tab, depth: depth, count: 0))
+            if let split = tab.split, let previous = result.last?.tabs.last,
+               previous.split == split, previous.folder == tab.folder {
+                result[result.count - 1].tabs.append(tab)
+            } else {
+                result.append(Entry(folder: nil, tabs: [tab], depth: depth, count: 0))
+            }
         }
         func visit(_ folder: ChromiumFolder, depth: Int) {
             guard visited.insert(folder.id).inserted else { return }
             let subtree = descendants(of: folder.id, folders: folders)
             let contents = tabs.filter { $0.folder.map(subtree.contains) == true }
-            result.append(Entry(folder: folder, tab: nil, depth: min(depth, 8), count: contents.count))
+            result.append(Entry(folder: folder, tabs: [], depth: min(depth, 8), count: contents.count))
             if folder.collapsed == true {
                 visited.formUnion(subtree)
                 for tab in contents where tab.visibleWhenCollapsed { appendTab(tab, depth: min(depth + 1, 8)) }

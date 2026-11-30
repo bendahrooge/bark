@@ -55,7 +55,23 @@ diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui
  #include "chrome/browser/ui/browser_commands_mac.h"
  #endif
  
-@@ -785,6 +786,11 @@ void BrowserCommandController::HandleCommandWithDisposition(
+@@ -773,9 +774,15 @@ void BrowserCommandController::HandleCommandWithDisposition(
+     // Window management commands
+     case IDC_NEW_WINDOW:
+       NewWindow(browser_);
++#if BUILDFLAG(IS_MAC)
++      bark::ShowNewWindowComposer();
++#endif
+       break;
+     case IDC_NEW_INCOGNITO_WINDOW:
+       NewIncognitoWindow(profile());
++#if BUILDFLAG(IS_MAC)
++      bark::ShowNewWindowComposer();
++#endif
+       break;
+     case IDC_NEW_ISOLATED_WINDOW:
+       NewIncognitoWindow(profile());
+@@ -785,6 +792,11 @@ void BrowserCommandController::HandleCommandWithDisposition(
        CloseWindow(browser_);
        break;
      case IDC_NEW_TAB: {

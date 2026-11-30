@@ -26,6 +26,23 @@ final class BrowserCoreTests: XCTestCase {
         }
         XCTAssertEqual(URLComponents(string: Navigation.resolve("a & b + c"))?.queryItems?.first?.value, "a & b + c")
     }
+    func testShareableURLDropsTrackers() {
+        XCTAssertEqual(Navigation.shareableURL("https://www.amazon.com/Some-Product/dp/B0ABC12345/ref=sr_1_3?crid=2X&keywords=desk+lamp&qid=1700000000&sprefix=desk%2Caps%2C120&sr=8-3&th=1"),
+                       "https://www.amazon.com/Some-Product/dp/B0ABC12345?th=1")
+        XCTAssertEqual(Navigation.shareableURL("https://www.amazon.co.uk/dp/B0ABC12345?pd_rd_w=a&pf_rd_p=b&pf_rd_r=c&psc=1&tag=aff-20"),
+                       "https://www.amazon.co.uk/dp/B0ABC12345?psc=1")
+        XCTAssertEqual(Navigation.shareableURL("https://www.amazon.com/s?k=desk+lamp&ref=nb_sb_noss"), "https://www.amazon.com/s?k=desk+lamp")
+        XCTAssertEqual(Navigation.shareableURL("https://example.com/post?id=7&utm_source=x&UTM_Medium=y&fbclid=abc#top"),
+                       "https://example.com/post?id=7#top")
+        XCTAssertEqual(Navigation.shareableURL("https://youtu.be/dQw4w9WgXcQ?si=abc&t=42"), "https://youtu.be/dQw4w9WgXcQ?t=42")
+        XCTAssertEqual(Navigation.shareableURL("https://open.spotify.com/track/1?si=abc"), "https://open.spotify.com/track/1")
+        XCTAssertEqual(Navigation.shareableURL("https://x.com/user/status/1?s=20&t=abc"), "https://x.com/user/status/1")
+        // Site-specific names stay elsewhere, and untouched links come back byte-for-byte.
+        XCTAssertEqual(Navigation.shareableURL("https://example.com/watch?si=1&t=2&ref=home"), "https://example.com/watch?si=1&t=2&ref=home")
+        XCTAssertEqual(Navigation.shareableURL("https://example.test/docs?lang=en#copy"), "https://example.test/docs?lang=en#copy")
+        XCTAssertEqual(Navigation.shareableURL("https://example.com/a?q=a%20b&x=%2F"), "https://example.com/a?q=a%20b&x=%2F")
+        XCTAssertEqual(Navigation.shareableURL("bark://newtab"), "bark://newtab")
+    }
     func testSpacesPinsCloseAndReopen() {
         var state = BrowserState()
         let first = state.newTab("example.com")!

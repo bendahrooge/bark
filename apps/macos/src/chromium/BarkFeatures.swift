@@ -39,7 +39,7 @@ struct ChromiumMedia: Decodable, Equatable {
 
 /// Switches in the Library menu, as Chromium last reported them.
 struct ChromiumFeatures: Decodable, Equatable {
-    var archiveAfterHours: Int = 12
+    var archiveAfterHours: Int = 0
     var peek: Bool = true
     var littleWindow: Bool = true
     var globalLittleShortcut: Bool?

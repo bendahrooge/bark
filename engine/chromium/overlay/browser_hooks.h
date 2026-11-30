@@ -20,6 +20,17 @@ inline bool ShowNewTabComposer(BrowserWindowInterface* browser) {
   return NewTabComposer() && NewTabComposer()(browser);
 }
 
+// Lets a window just opened by New Window or New Incognito Window start in
+// the address composer, since its person is about to go somewhere.
+using NewWindowComposerHook = void (*)();
+inline NewWindowComposerHook& NewWindowComposer() {
+  static NewWindowComposerHook hook = nullptr;
+  return hook;
+}
+inline void ShowNewWindowComposer() {
+  if (NewWindowComposer()) NewWindowComposer()();
+}
+
 // Presents Bark's native settings; false keeps Chromium's normal route.
 using PreferencesHook = bool (*)(BrowserWindowInterface*);
 inline PreferencesHook& PreferencesPresenter() {

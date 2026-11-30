@@ -74,6 +74,12 @@ private final class CommandBarTestRecorder { var messages: [[String: Any]] = [] 
                  "Opening, submitting whitespace, and canceling leave the current page intact")
 
     model.composeAddress()
+    let recent = #"{"query":"","items":[{"kind":"tab","id":42,"title":"Other","url":"https://other.test/"}]}"#
+    model.requestSuggestions(for: "")
+    model.updateSuggestions(recent)
+    precondition(model.selectedSuggestion == 0 && model.addressBarIcon == .search,
+                 "The empty composer highlights the recent tab and displays a search icon")
+    model.clearSuggestions()
     model.submitAddress("new search")
     precondition(recorder.messages.last?["action"] as? String == "navigateNew" && recorder.messages.last?["text"] as? String == "new search")
     let history = try JSONDecoder().decode(AddressSuggestion.self, from: Data(#"{"kind":"history","title":"Visited","url":"https://seen.test/"}"#.utf8))
@@ -84,6 +90,9 @@ private final class CommandBarTestRecorder { var messages: [[String: Any]] = [] 
     precondition(recorder.messages.last?["action"] as? String == "switchToTab" && recorder.messages.last?["id"] as? Int == 42)
     model.focusAddress()
     precondition(model.address == "https://example.test/a")
+    model.requestSuggestions(for: "")
+    model.updateSuggestions(recent)
+    precondition(model.selectedSuggestion == nil, "Editing an existing URL keeps Return focused on the address")
     model.submitAddress("https://edit.test/")
     precondition(recorder.messages.last?["action"] as? String == "navigate", "Cmd+L preserves in-place navigation")
     model.cancelAddressEditing()

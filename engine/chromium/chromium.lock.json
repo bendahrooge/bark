@@ -14,7 +14,7 @@
     },
     {
       "file": "0002-hooks.patch",
-      "sha256": "2cf766f79e5255244453d998153c61a4ab9b0fb9032c3eab4ccf97214b2b1ea8"
+      "sha256": "9b252fb08f3548b59f206e3b138f591897cc7065dc38cbcc708bc4ee906737de"
     },
     {
       "file": "0003-window-sidebar.patch",
@@ -26,7 +26,7 @@
     },
     {
       "file": "0005-tab-behavior.patch",
-      "sha256": "ca388e64b8fa3ac053c06bbed413950aff75e35f6acb711495eb063868633b82"
+      "sha256": "f806e34526a4641558c25b9a806151ec6bd9e37a0fb1c1b4ad281942bfc922b8"
     },
     {
       "file": "0006-mac-lifecycle.patch",
@@ -34,7 +34,7 @@
     },
     {
       "file": "0007-remove-chrome-nags.patch",
-      "sha256": "e862189e9cd7ce5b4c43f8f1b320a3a0a910bb29c030b500b35d69fd0f32cca6"
+      "sha256": "f943ddaaba34f689f69609a73d152d9d13c5780029bfedf2f3e81585018e2662"
     },
     {
       "file": "0008-settings.patch",

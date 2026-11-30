@@ -17,8 +17,8 @@ import BarkCore
     private var iconObserver: AnyCancellable?
     private var openedAt: Date?
     private var scrim: AddressBarScrim?
-    private static let fieldHeight: CGFloat = 56
-    static let rowHeight: CGFloat = 40
+    private static let fieldHeight: CGFloat = 64
+    static let rowHeight: CGFloat = 50
 
     init(model: ChromiumSidebarModel) { self.model = model }
 
@@ -84,16 +84,15 @@ import BarkCore
         panel.delegate = self
         panel.onCancel = { [weak self] in self?.close() }
 
-        let background = NSVisualEffectView()
-        background.material = .popover
-        background.blendingMode = .behindWindow
-        background.state = .active
+        panel.appearance = NSAppearance(named: .darkAqua)
+        let background = NSView()
         background.wantsLayer = true
-        background.layer?.cornerRadius = 14
+        background.layer?.backgroundColor = NSColor(srgbRed: 0.09, green: 0.085, blue: 0.085, alpha: 1).cgColor
+        background.layer?.cornerRadius = 12
         background.layer?.cornerCurve = .continuous
         background.layer?.masksToBounds = true
         background.layer?.borderWidth = 1
-        background.layer?.borderColor = NSColor.separatorColor.cgColor
+        background.layer?.borderColor = NSColor(white: 0.30, alpha: 1).cgColor
 
         let icon = NSImageView()
         icon.imageScaling = .scaleProportionallyDown
@@ -104,13 +103,14 @@ import BarkCore
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 17)
+        field.font = .systemFont(ofSize: 19, weight: .medium)
         field.textColor = .labelColor
-        field.placeholderString = "Search or enter address · Tab for actions"
+        field.placeholderString = "Search or Enter URL…"
         field.usesSingleLineMode = true
         field.lineBreakMode = .byTruncatingTail
         field.cell?.isScrollable = true
-        field.setAccessibilityLabel("Address")
+        field.setAccessibilityLabel("Search or enter URL")
+        field.toolTip = "Press Tab in the empty field for browser actions"
         field.delegate = self
 
         let searchHint = NSTextField(labelWithString: "")
@@ -138,8 +138,8 @@ import BarkCore
         NSLayoutConstraint.activate([
             icon.widthAnchor.constraint(equalToConstant: 16),
             icon.heightAnchor.constraint(equalToConstant: 16),
-            row.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 18),
-            row.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -18),
+            row.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 24),
+            row.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -24),
             row.centerYAnchor.constraint(equalTo: background.topAnchor, constant: Self.fieldHeight / 2),
             list.topAnchor.constraint(equalTo: background.topAnchor, constant: Self.fieldHeight),
             list.leadingAnchor.constraint(equalTo: background.leadingAnchor),
@@ -194,7 +194,7 @@ import BarkCore
     }
 
     private func listHeight(rows: Int) -> CGFloat {
-        rows == 0 ? 0 : CGFloat(rows) * Self.rowHeight + AddressSuggestionList.padding * 2 + 1
+        rows == 0 ? 0 : CGFloat(min(rows, 5)) * Self.rowHeight + AddressSuggestionList.padding * 2 + 1
     }
 
     private func resize(rows: Int) {
@@ -251,9 +251,9 @@ import BarkCore
     private func position(_ panel: NSPanel, rows: Int? = nil) {
         guard let parent else { return }
         let frame = parent.frame
-        let width = min(680, max(320, frame.width - 120))
-        let height = Self.fieldHeight + listHeight(rows: rows ?? model.suggestions.count)
-        let top = frame.midY + Self.fieldHeight / 2
+        let width = min(764, max(1, frame.width - 32))
+        let height = min(Self.fieldHeight + listHeight(rows: rows ?? model.suggestions.count), max(Self.fieldHeight, frame.height - 48))
+        let top = max(frame.midY + Self.fieldHeight / 2, frame.minY + height + 16)
         panel.setFrame(NSRect(x: frame.midX - width / 2, y: top - height, width: width, height: height), display: true)
     }
 
@@ -325,19 +325,34 @@ private struct AddressSuggestionList: View {
     static let padding: CGFloat = 6
     @ObservedObject var model: ChromiumSidebarModel
     let open: (AddressSuggestion) -> Void
+
     var body: some View {
-        VStack(spacing: 0) {
-            if !model.suggestions.isEmpty { Divider() }
+        if !model.suggestions.isEmpty {
             VStack(spacing: 0) {
-                ForEach(Array(model.suggestions.enumerated()), id: \.element.listID) { index, suggestion in
-                    AddressSuggestionRow(suggestion: suggestion, selected: model.selectedSuggestion == index)
-                        .frame(height: AddressBarController.rowHeight)
-                        .contentShape(Rectangle())
-                        .onTapGesture { open(suggestion) }
-                        .onHover { if $0 { model.selectedSuggestion = index } }
+                Divider().padding(.horizontal, 12)
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(Array(model.suggestions.enumerated()), id: \.element.listID) { index, suggestion in
+                                Button { open(suggestion) } label: {
+                                    AddressSuggestionRow(suggestion: suggestion, selected: model.selectedSuggestion == index)
+                                }
+                                .buttonStyle(.plain)
+                                .frame(height: AddressBarController.rowHeight)
+                                .id(suggestion.listID)
+                                .onHover { if $0 { model.selectedSuggestion = index } }
+                            }
+                        }
+                    }
+                    .onChange(of: model.selectedSuggestion) { index in
+                        if let index, model.suggestions.indices.contains(index) {
+                            scroll.scrollTo(model.suggestions[index].listID)
+                        }
+                    }
                 }
-            }.padding(Self.padding)
-            Spacer(minLength: 0)
+                .padding(.horizontal, 10)
+                .padding(.vertical, Self.padding)
+            }
         }
     }
 }
@@ -346,35 +361,43 @@ private struct AddressSuggestionRow: View {
     let suggestion: AddressSuggestion
     let selected: Bool
     private var icon: NSImage? { suggestion.faviconValid == false ? nil : FaviconCache.image(suggestion.favicon) }
-    private var subtitle: String {
-        if suggestion.isCommand { return suggestion.detail ?? "Browser action" }
-        guard let url = URL(string: suggestion.url), let host = url.host else { return suggestion.url }
-        let path = url.path == "/" ? "" : url.path
-        return (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) + path
+    private var action: String {
+        if suggestion.isTab { return "Switch to Tab" }
+        if suggestion.isCommand { return "Run Action" }
+        if suggestion.kind == "history" { return "History" }
+        return suggestion.kind == "search" ? "Search" : "Open Address"
     }
     var body: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 9) {
             Group {
                 if let icon { Image(nsImage: icon).resizable().scaledToFit() }
                 else {
-                    Image(systemName: suggestion.isCommand ? (suggestion.symbol ?? "command") : suggestion.isTab ? "square.fill" : suggestion.kind == "history" ? "clock" : "globe")
-                        .foregroundStyle(.secondary)
+                    Image(systemName: suggestion.symbol ?? (suggestion.isCommand ? "command" : suggestion.kind == "history" ? "clock" : "globe"))
                 }
-            }.frame(width: 16, height: 16)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(suggestion.title.isEmpty ? subtitle : suggestion.title)
-                    .font(.system(size: 13, weight: .medium)).lineLimit(1)
-                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer(minLength: 8)
-            Text(suggestion.isCommand ? "Run action" : suggestion.isTab
-                 ? (suggestion.space.map { "Switch to tab · \($0)" } ?? "Switch to tab")
-                 : suggestion.kind == "history" ? "History" : suggestion.kind == "search" ? "Search" : "Open address")
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+            .frame(width: 15, height: 15)
+            .frame(width: 24, height: 24)
+            .background(selected && icon != nil ? Color.white : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+            Text(suggestion.title.isEmpty ? suggestion.url : suggestion.title)
+                .font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 4)
+            Text(action)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(selected ? 1 : 0.58))
+                .lineLimit(1)
+            Image(systemName: "arrow.right")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(selected ? Color.black.opacity(0.6) : Color.white.opacity(0.65))
+                .frame(width: 24, height: 24)
+                .background(selected ? Color.white : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
         }
-        .padding(.horizontal, 12)
-        .frame(maxHeight: .infinity)
-        .background(Color.accentColor.opacity(selected ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .foregroundStyle(.white.opacity(selected ? 1 : 0.8))
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(selected ? Color(red: 0.24, green: 0.27, blue: 0.23) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .help([suggestion.space, suggestion.isCommand ? suggestion.detail : suggestion.url].compactMap { $0 }.joined(separator: " · "))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
