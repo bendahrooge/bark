@@ -17,6 +17,8 @@
   "mac/SpacePager.swift": "apps/macos/src/chromium/SpacePager.swift",
   "mac/Organization.swift": "apps/macos/src/chromium/Organization.swift",
   "mac/CommandBar.swift": "apps/macos/src/chromium/CommandBar.swift",
+  "mac/CompactSidebar.swift": "apps/macos/src/chromium/CompactSidebar.swift",
+  "mac/TabBadges.swift": "apps/macos/src/chromium/TabBadges.swift",
   "mac/Preferences.swift": "apps/macos/src/chromium/Preferences.swift",
   "mac/Feedback.swift": "apps/macos/src/chromium/Feedback.swift",
   "mac/sidebar_mac.h": "apps/macos/src/chromium/sidebar_mac.h",

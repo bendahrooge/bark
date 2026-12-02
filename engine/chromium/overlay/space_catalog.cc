@@ -138,7 +138,13 @@ base::ListValue SpaceCatalog::TakePendingTabs(const std::string& id) {
   }
   return {};
 }
+// The sidebar saves previews with every snapshot, many times a second while a
+// page loads. Compare in place first; cloning the catalog is reserved for a
+// real change.
 void SpaceCatalog::SetPreviewTabs(const std::string& id, base::ListValue tabs) {
+  const auto* current = Find(id);
+  if (!current) return;
+  if (const auto* existing = current->FindList("previewTabs"); existing ? *existing == tabs : tabs.empty()) return;
   auto list = List().Clone();
   for (auto& value : list) {
     auto* space = value.GetIfDict();
@@ -159,6 +165,13 @@ base::ListValue SpaceCatalog::SavedPreview(const std::string& id) const {
   return {};
 }
 void SpaceCatalog::SetPreviewFavorites(const std::string& profile, base::ListValue tabs) {
+  const bool stale = std::ranges::any_of(List(), [&](const base::Value& value) {
+    const auto* space = value.GetIfDict();
+    if (!space || !space->FindString("profile") || *space->FindString("profile") != profile) return false;
+    const auto* existing = space->FindList("previewFavorites");
+    return existing ? *existing != tabs : !tabs.empty();
+  });
+  if (!stale) return;
   auto list = List().Clone();
   bool changed = false;
   for (auto& value : list) {

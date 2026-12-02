@@ -34,6 +34,8 @@ struct ChromiumTab: Decodable, Identifiable {
     var drifted: Bool? = nil
     var sessionClosed: Bool? = nil
     var keepVisibleAfterClose: Bool? = nil
+    // Upcoming meetings, for a tab on a calendar site.
+    var calendarEvents: [ChromiumCalendarEvent]? = nil
     var visibleWhenCollapsed: Bool { active || splitActive == true || keepVisibleAfterClose == true }
     var closeLabel: String {
         guard pinned else { return "Close tab" }
@@ -141,6 +143,12 @@ struct ChromiumSnapshot: Decodable {
     var sidebarCollapsed: Bool? = nil
     var sidebarRevealed: Bool? = nil
     var sidebarWidth: Double? = nil
+    // An icon-only rail in place of the full sidebar.
+    var sidebarCompact: Bool? = nil
+    // Keep in sync with kCompactWidth in sidebar_mac.mm.
+    static let compactSidebarWidth = 72.0
+    /// The width the sidebar panel occupies on screen.
+    var panelWidth: Double { sidebarCompact == true ? Self.compactSidebarWidth : sidebarWidth ?? 260 }
     var securityLevel: String? = nil
     var securityDescription: String? = nil
     var incognito: Bool? = nil

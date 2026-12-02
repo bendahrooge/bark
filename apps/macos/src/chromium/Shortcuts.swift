@@ -6,7 +6,7 @@ import BarkCore
 /// Bark's keyboard shortcuts drive both key handling and the guide in the Help menu.
 struct BarkShortcut {
     enum Action: Equatable {
-        case newLittleWindow, toggleSidebar, togglePin, copyURL, copyMarkdown, archiveTabs, undoOrganization
+        case newLittleWindow, toggleSidebar, toggleCompactSidebar, togglePin, copyURL, copyMarkdown, archiveTabs, undoOrganization, reopenClosedTab
         case nextTab, previousTab, nextSpace, previousSpace
         case tab(Int), space(Int)
         case addSplit, closeSplit
@@ -33,10 +33,12 @@ struct BarkShortcut {
         var list = [
             BarkShortcut(action: .newLittleWindow, key: .character("n"), modifiers: [.option, .command], keys: "⌥ ⌘ N", title: "New Little window", section: "Sidebar and tabs"),
             BarkShortcut(action: .toggleSidebar, key: .character("s"), modifiers: .command, keys: "⌘ S", title: "Show or hide the sidebar", section: "Sidebar and tabs"),
+            BarkShortcut(action: .toggleCompactSidebar, key: .character("s"), modifiers: [.control, .command], keys: "⌃ ⌘ S", title: "Switch between the full sidebar and an icon rail", section: "Sidebar and tabs"),
             BarkShortcut(action: .togglePin, key: .character("d"), modifiers: .command, keys: "⌘ D", title: "Pin or unpin the current tab", section: "Sidebar and tabs"),
             BarkShortcut(action: .copyURL, key: .character("c"), modifiers: [.command, .shift], keys: "⇧ ⌘ C", title: "Copy the page's link", section: "Sidebar and tabs"),
             BarkShortcut(action: .copyMarkdown, key: .character("c"), modifiers: [.command, .shift, .option], keys: "⌥ ⇧ ⌘ C", title: "Copy the page's link as Markdown", section: "Sidebar and tabs"),
             BarkShortcut(action: .undoOrganization, key: .character("z"), modifiers: [.command, .option], keys: "⌥ ⌘ Z", title: "Undo the last sidebar organization change", section: "Sidebar and tabs"),
+            BarkShortcut(action: .reopenClosedTab, key: .character("z"), modifiers: .control, keys: "⌃ Z", title: "Reopen the last closed tab", section: "Sidebar and tabs"),
             BarkShortcut(action: .archiveTabs, key: .character("k"), modifiers: [.command, .shift], keys: "⇧ ⌘ K", title: "Archive this space's unpinned tabs", section: "Sidebar and tabs"),
             BarkShortcut(action: .nextTab, key: .code(125), modifiers: [.command, .option], keys: "⌥ ⌘ ↓", title: "Next tab in the sidebar", section: "Sidebar and tabs", repeats: true),
             BarkShortcut(action: .previousTab, key: .code(126), modifiers: [.command, .option], keys: "⌥ ⌘ ↑", title: "Previous tab in the sidebar", section: "Sidebar and tabs", repeats: true),
@@ -59,7 +61,7 @@ struct BarkShortcut {
     /// Shortcuts handled by Chromium and listed in Bark's guide.
     static let builtIn: [(keys: String, title: String)] = [
         ("⌘ T", "New tab"), ("⌘ L", "Edit the address"), ("⌘ W", "Close the tab"),
-        ("⇧ ⌘ T", "Reopen the last closed tab"),
+        ("⇧ ⌘ T", "Reopen the last closed tab (also ⌃ Z)"),
         ("⌘ N", "New window"), ("⇧ ⌘ N", "New Incognito window"), ("⌘ R", "Reload"),
         ("⌘ [  and  ⌘ ]", "Back and forward"), ("⌘ F", "Find on the page"), ("⌘ Y", "History"),
     ]
@@ -82,11 +84,47 @@ struct BarkShortcut {
 @MainActor final class ShortcutMonitor {
     static let shared = ShortcutMonitor()
     private var monitor: Any?
+    private var hintTask: Task<Void, Never>?
+    private weak var hintModel: ChromiumSidebarModel?
+
+    private func clearHints() {
+        hintTask?.cancel()
+        hintTask = nil
+        if hintModel?.showShortcutHints == true { hintModel?.showShortcutHints = false }
+        hintModel = nil
+    }
+
+    private func modifierChanged(_ event: NSEvent) {
+        clearHints()
+        guard event.modifierFlags.intersection(BarkShortcut.relevantModifiers) == .command,
+              let window = NSApp.keyWindow, window.attachedSheet == nil,
+              let model = ChromiumHostingView.model(in: window) else { return }
+        hintModel = model
+        hintTask = Task { @MainActor [weak window, weak model] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, let window, window.isKeyWindow, NSApp.isActive,
+                  window.attachedSheet == nil,
+                  NSEvent.modifierFlags.intersection(BarkShortcut.relevantModifiers) == .command else { return }
+            model?.showShortcutHints = true
+        }
+    }
+
+    @objc private func focusChanged(_ notification: Notification) {
+        clearHints()
+    }
 
     func install() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            ShortcutMonitor.shared.handle(event) ? nil : event
+        for name in [NSWindow.didResignKeyNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(focusChanged(_:)), name: name, object: nil)
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event in
+            if event.type == .flagsChanged {
+                self.modifierChanged(event)
+                return event
+            }
+            if self.hintModel?.showShortcutHints != true { self.clearHints() }
+            return self.handle(event) ? nil : event
         }
     }
 

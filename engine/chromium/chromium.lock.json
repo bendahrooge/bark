@@ -14,7 +14,7 @@
     },
     {
       "file": "0002-hooks.patch",
-      "sha256": "9b252fb08f3548b59f206e3b138f591897cc7065dc38cbcc708bc4ee906737de"
+      "sha256": "01e6c43c065a44bdcc26cca6b41d45aef8baeff1b9044ec13e1c676eae06172a"
     },
     {
       "file": "0003-window-sidebar.patch",
@@ -22,7 +22,7 @@
     },
     {
       "file": "0004-spaces-sessions.patch",
-      "sha256": "de98ccfd99ea4307fdeb909e2a382b6de33fa3517e0912171b555bc90e5feb13"
+      "sha256": "b21aefe29c98a93d7f5a8c438816ccef0c82c5c77dbfd86e178e9c374fa51c98"
     },
     {
       "file": "0005-tab-behavior.patch",
@@ -34,7 +34,7 @@
     },
     {
       "file": "0007-remove-chrome-nags.patch",
-      "sha256": "f943ddaaba34f689f69609a73d152d9d13c5780029bfedf2f3e81585018e2662"
+      "sha256": "b2b222dbd0fa4d1bcbaeef7f713e1b7f95eddba1b05b661a57cbbdb03751c490"
     },
     {
       "file": "0008-settings.patch",

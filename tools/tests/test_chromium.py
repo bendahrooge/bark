@@ -80,6 +80,14 @@ class ChromiumBuildTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'release metadata'):
                 chromium.latest_release()
 
+    def test_latest_release_ignores_newer_published_patches_for_an_older_milestone(self):
+        entry = lambda version, digit: {'channel': 'Stable', 'platform': 'Mac', 'version': version,
+                                        'hashes': {'chromium': digit * 40}}
+        feed = [entry('158.0.8127.91', 'a'), entry('158.0.8127.108', 'b'), entry('159.0.8154.34', 'c'),
+                entry('158.0.8127.90', 'd')]
+        with patch.object(chromium, 'read_url', return_value=json.dumps(feed).encode()):
+            self.assertEqual(chromium.latest_release(), ('159.0.8154.34', 'c' * 40))
+
     def test_official_mirror_uses_exact_pin_and_keeps_upstream_origin(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

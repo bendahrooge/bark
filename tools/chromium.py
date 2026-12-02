@@ -25,7 +25,7 @@ LOCK = ENGINE / 'chromium.lock.json'
 UPSTREAM = 'https://chromium.googlesource.com/chromium/src.git'
 DEPOT = 'https://chromium.googlesource.com/chromium/tools/depot_tools.git'
 SOURCE_MIRROR = 'https://github.com/chromium/chromium.git'
-DASH = 'https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Mac&num=1'
+DASH = 'https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Mac&num=15'
 
 
 def read_url(url):
@@ -95,9 +95,14 @@ def verify_patches(lock):
 
 def latest_release():
     releases = json.loads(read_url(DASH))
-    if not releases or releases[0].get('channel') != 'Stable' or releases[0].get('platform') != 'Mac':
+    if not releases or any(r.get('channel') != 'Stable' or r.get('platform') != 'Mac' for r in releases):
         raise ValueError('Unexpected Chromium release metadata')
-    version, revision = releases[0]['version'], releases[0]['hashes']['chromium']
+    # The feed is ordered by publish time, and Google also patches the previous
+    # milestone (for example 158.x after 159 is Stable), sometimes with the same
+    # timestamp. Take the highest version, not the first entry.
+    release = max(releases, key=lambda r: tuple(map(int, r['version'].split('.')))
+                  if re.fullmatch(r'\d+\.\d+\.\d+\.\d+', r['version']) else (-1,))
+    version, revision = release['version'], release['hashes']['chromium']
     if not re.fullmatch(r'\d+\.\d+\.\d+\.\d+', version) or not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('Invalid upstream release metadata')
     return version, revision

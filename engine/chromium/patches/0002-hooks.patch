@@ -74,18 +74,19 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
 diff --git a/chrome/browser/chrome_browser_field_trials.cc b/chrome/browser/chrome_browser_field_trials.cc
 --- a/chrome/browser/chrome_browser_field_trials.cc
 +++ b/chrome/browser/chrome_browser_field_trials.cc
-@@ -32,6 +32,10 @@
+@@ -32,6 +32,11 @@
  #include "components/version_info/version_info.h"
  #include "third_party/blink/public/common/features.h"
  
 +#if BUILDFLAG(IS_MAC)
 +#include "chrome/browser/ui/tabs/features.h"
++#include "components/lens/lens_features.h"
 +#endif
 +
  #if BUILDFLAG(IS_ANDROID)
  #include "base/android/background_thread_pool_field_trial.h"
  #include "base/android/bundle_utils.h"
-@@ -385,6 +389,16 @@
+@@ -385,6 +390,21 @@
    // Desktop-first features which are past incubation should either end up here,
    // or to a finch trial that enables it for all form factors.
  #endif  // BUILDFLAG(IS_ANDROID)
@@ -98,6 +99,11 @@ diff --git a/chrome/browser/chrome_browser_field_trials.cc b/chrome/browser/chro
 +  // Bark: Back in a tab opened from a link, before it has history of its
 +  // own, closes the tab and returns to the one that opened it.
 +  feature_overrides.EnableFeature(tabs::kBackToOpener);
++  // Bark: no Google Lens. Its overlay lives in Chrome's side panel, which
++  // Bark doesn't show, so it opened blank. With these off, the context menu
++  // searches text and images with the user's default search engine.
++  feature_overrides.DisableFeature(lens::features::kLensOverlay);
++  feature_overrides.DisableFeature(lens::features::kLensStandalone);
 +#endif
  }
  

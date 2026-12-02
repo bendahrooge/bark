@@ -10,6 +10,7 @@ private final class Commands {
 @main struct ChromiumSidebarTests {
     @MainActor static func main() throws {
         checkPeekShortcuts()
+        try checkTabBadges()
         try checkBarkImportReader()
         _ = NSApplication.shared
         checkPeekPromotion()
@@ -77,6 +78,10 @@ private final class Commands {
         let collapsed = first.dropLast() + #","sidebarCollapsed":true,"sidebarRevealed":false,"sidebarWidth":320}"#
         model.update(String(collapsed))
         precondition(model.snapshot.sidebarCollapsed == true && model.snapshot.sidebarWidth == 320)
+        precondition(model.snapshot.panelWidth == 320, "The full sidebar occupies its chosen width")
+        model.update(String(first.dropLast() + #","sidebarCompact":true,"sidebarWidth":320}"#))
+        precondition(model.snapshot.panelWidth == ChromiumSnapshot.compactSidebarWidth,
+                     "The compact rail keeps its own width without forgetting the full sidebar's")
         model.update(first)
         precondition(model.snapshot.sidebarCollapsed == nil, "Older snapshots remain compatible")
         precondition(!model.isIncognito, "Older snapshots default to ordinary browsing")
@@ -209,7 +214,7 @@ private final class Commands {
         func shortcut(_ characters: String?, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags) -> BarkShortcut.Action? {
             BarkShortcut.match(characters: characters, keyCode: code, modifiers: modifiers)?.action
         }
-        precondition(shortcut("s", 1, .command) == .toggleSidebar && shortcut("C", 8, [.command, .shift]) == .copyURL &&
+        precondition(shortcut("s", 1, .command) == .toggleSidebar && shortcut("s", 1, [.control, .command]) == .toggleCompactSidebar && shortcut("C", 8, [.command, .shift]) == .copyURL &&
                      shortcut("C", 8, [.command, .shift, .option]) == .copyMarkdown && shortcut("3", 20, .control) == .space(3) &&
                      shortcut(nil, 124, [.command, .option, .numericPad, .function]) == .nextSpace && shortcut("+", 24, [.control, .shift]) == .addSplit,
                      "Bark shortcuts match by character or key code, ignoring unrelated modifier flags")
@@ -563,6 +568,12 @@ private func checkTabReorderPreview() {
                  "Current and neighboring Spaces hide empty, native NTP and pending placeholders while retaining pins and splits")
     precondition(model.outgoingTabs[0].displayTitle == "restored.test" && model.outgoingTabs[1].displayTitle == "Saved pin",
                  "A lazy untitled page displays its host and a customized pin retains its title")
+    let restored = model.outgoingTabs[0]
+    precondition(model.shortcutHint(for: restored) == nil)
+    model.showShortcutHints = true
+    defer { model.showShortcutHints = false }
+    precondition(model.shortcutHint(for: restored) == "⌘2" && model.shortcutHint(for: model.outgoingTabs[1]) == "⌘1",
+                 "Hints use the same pin-first ordering as numbered shortcuts")
     model.perform(.tab(2))
     precondition(commands.messages.last?["action"] as? String == "select" && commands.messages.last?["id"] as? Int == 6,
                  "Numbered tab shortcuts count visible rows after pins")
@@ -985,4 +996,36 @@ private final class DockWheelEvent: NSEvent {
                  "An active Favorite supplies its own address and favicon")
     model.update(snapshot)
     print("Address popover icon checks passed")
+}
+
+private func checkTabBadges() throws {
+    precondition(TabBadge.unread(title: "(3) Discord | #general", url: "https://discord.com/channels/1") == .count(3))
+    precondition(TabBadge.unread(title: "Inbox (1,204) - someone@example.com - Gmail", url: "https://mail.google.com/") == .count(1204))
+    precondition(TabBadge.unread(title: "Inbox - someone@example.com - Gmail", url: "https://mail.google.com/") == nil)
+    precondition(TabBadge.unread(title: "(0) Home / X", url: "https://x.com/home") == nil)
+    precondition(TabBadge.unread(title: "Notes (draft) - Docs", url: "https://docs.example.test/") == nil,
+                 "Words in parentheses are not counts")
+    precondition(TabBadge.unread(title: "Version (2024) of the spec", url: "https://example.test/") == nil,
+                 "A number mid-title without a separator is not a count")
+    precondition(TabBadge.unread(title: "* general - Team - Slack", url: "https://app.slack.com/client/T1") == .dot)
+    precondition(TabBadge.count(250).text == "99+")
+
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let ms = { (offset: TimeInterval) in (now.timeIntervalSince1970 + offset) * 1000 }
+    let soon = ChromiumCalendarEvent(start: ms(4 * 60 + 10), end: ms(64 * 60), title: "DFCSC Meeting")
+    precondition(TabBadge.nextEvent([soon], at: now) == .event(label: "in 5m", title: "DFCSC Meeting"))
+    let later = ChromiumCalendarEvent(start: ms(3 * 3600), end: ms(4 * 3600), title: "Later")
+    precondition(TabBadge.nextEvent([later], at: now) == nil, "Meetings more than an hour away show nothing")
+    let started = ChromiumCalendarEvent(start: ms(-60), end: ms(3600), title: "Standup")
+    precondition(TabBadge.nextEvent([soon, started], at: now) == .event(label: "now", title: "Standup"))
+    let long = ChromiumCalendarEvent(start: ms(-1800), end: ms(1800), title: "Workshop")
+    precondition(TabBadge.nextEvent([long, soon], at: now) == .event(label: "in 5m", title: "DFCSC Meeting"),
+                 "A meeting long under way gives way to the next one")
+
+    let json = #"{"id":7,"title":"(2) Google Calendar","url":"https://calendar.google.com/calendar/r","pinned":true,"active":false,"loading":false,"favicon":null,"calendarEvents":[{"start":\#(ms(300)),"end":\#(ms(3600)),"title":"Sync"}]}"#
+    let tab = try JSONDecoder().decode(ChromiumTab.self, from: Data(json.utf8))
+    precondition(TabBadge.of(tab, at: now) == .event(label: "in 5m", title: "Sync"), "Meetings outrank title counts")
+    var closed = tab
+    closed.sessionClosed = true
+    precondition(TabBadge.of(closed, at: now) == nil, "A closed pin's saved title is out of date")
 }

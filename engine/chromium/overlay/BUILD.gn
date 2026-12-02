@@ -14,6 +14,10 @@ source_set("pinned_tab_close") {
   sources = [ "pinned_tab_close.h" ]
 }
 
+source_set("tab_close_selection") {
+  sources = [ "tab_close_selection.h" ]
+}
+
 source_set("browser_hooks") {
   sources = [ "browser_hooks.h" ]
   if (is_mac) {
@@ -129,6 +133,8 @@ if (is_mac) {
       "mac/SpacePager.swift",
       "mac/Organization.swift",
       "mac/CommandBar.swift",
+      "mac/CompactSidebar.swift",
+      "mac/TabBadges.swift",
       "mac/Preferences.swift",
       "mac/Feedback.swift",
       "mac/ChromiumBarkImport.swift",
@@ -194,6 +200,7 @@ if (is_mac) {
       ":browser_hooks",
       ":lazy_tab",
       ":pinned_tab_close",
+      ":tab_close_selection",
       ":updater",
       ":swift_sidebar",
       ":space_catalog",

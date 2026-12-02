@@ -49,6 +49,7 @@ enum AddressDisposition {
 
 @MainActor final class ChromiumSidebarModel: ObservableObject {
     @Published private(set) var snapshot = ChromiumSnapshot(tabs: [], spaces: [], profile: "", canGoBack: false, canGoForward: false)
+    @Published var showShortcutHints = false
     @Published var address = ""
     @Published var archivePresented = false
     @Published var editingAddress = false
@@ -485,6 +486,11 @@ enum AddressDisposition {
         return (isIncognito ? [] : snapshot.favorites ?? []) + tabs.filter(\.pinned) + tabs.filter { !$0.pinned }
     }
 
+    func shortcutHint(for tab: ChromiumTab) -> String? {
+        guard showShortcutHints, let index = orderedTabs.prefix(9).firstIndex(where: { $0.id == tab.id }) else { return nil }
+        return "⌘\(index + 1)"
+    }
+
     func perform(_ action: BarkShortcut.Action) {
         let tabs = orderedTabs
         let active = tabs.first { $0.active }
@@ -492,6 +498,8 @@ enum AddressDisposition {
         switch action {
         case .newLittleWindow: if !isIncognito { send("newLittleWindow") }
         case .toggleSidebar: send("toggleSidebar")
+        case .toggleCompactSidebar: send("toggleCompactSidebar")
+        case .reopenClosedTab: send("reopenClosedTab")
         case .undoOrganization: if snapshot.organizationUndoLabel != nil { send("undoOrganization") }
         case .togglePin:
             // Favorites stay where they are; unpinning one would drop it into a space.

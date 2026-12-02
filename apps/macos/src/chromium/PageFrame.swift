@@ -17,7 +17,7 @@ private struct WindowSpaceBackground: View {
                         SidebarBackground(theme: neighbor.themeValue, style: neighbor.style, canvasSize: canvasSize)
                             .transition(.identity)
                     }
-                }.opacity(min(1, max(0, direction * fade.offset / max(1, model.snapshot.sidebarWidth ?? 260))))
+                }.opacity(min(1, max(0, direction * fade.offset / max(1, model.snapshot.panelWidth))))
             }
         }
     }
@@ -139,7 +139,8 @@ struct PageFrameView: View {
                 if model.activeTabLoading {
                     ZStack(alignment: .topLeading) {
                         ForEach(Array(state.panes.enumerated()), id: \.offset) { _, pane in
-                            PageLoadingLine(width: pane.width, height: pane.height)
+                            PageLoadingLine()
+                                .frame(width: pane.width, height: pane.height)
                                 .position(x: pane.x + pane.width / 2, y: pane.y + pane.height / 2)
                         }
                     }
@@ -156,35 +157,89 @@ struct PageFrameView: View {
 /// A thin line on the page's top edge while the active tab loads: a soft
 /// pulse with a highlight sweeping across. It follows the page's rounded
 /// corners. Reduce Motion keeps only a slow pulse.
-private struct PageLoadingLine: View {
-    let width: Double
-    let height: Double
-    @Environment(\.colorScheme) private var scheme
+///
+/// Core Animation runs it in the render server. A per-frame SwiftUI timeline
+/// here re-rendered on the main thread, which also delivers the page's scroll
+/// events, for as long as a page loaded.
+private struct PageLoadingLine: NSViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static let thickness: CGFloat = 2
-    private static let sweep: Double = 1.3
+    func makeNSView(context: Context) -> PageLoadingLineView { PageLoadingLineView() }
+    func updateNSView(_ view: PageLoadingLineView, context: Context) { view.reduceMotion = reduceMotion }
+}
 
-    var body: some View {
-        TimelineView(.animation) { context in
-            let time = context.date.timeIntervalSinceReferenceDate
-            let pulse = 0.5 + 0.5 * sin(time * 2 * .pi / (reduceMotion ? 1.6 : 1.1))
-            let phase = time.truncatingRemainder(dividingBy: Self.sweep) / Self.sweep
-            let highlight = max(80, width * 0.3)
-            let tint = scheme == .dark ? Color.white : Color.black
-            Rectangle()
-                .fill(tint.opacity((scheme == .dark ? 0.16 : 0.12) + 0.14 * pulse))
-                .overlay(alignment: .leading) {
-                    if !reduceMotion {
-                        LinearGradient(colors: [.clear, tint.opacity(scheme == .dark ? 0.7 : 0.55), .clear],
-                                       startPoint: .leading, endPoint: .trailing)
-                            .frame(width: highlight)
-                            .offset(x: -highlight + phase * (width + highlight))
-                    }
-                }
-                .frame(width: width, height: Self.thickness)
-                .frame(width: width, height: height, alignment: .top)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
+@MainActor final class PageLoadingLineView: NSView {
+    private static let thickness: CGFloat = 2
+    private static let radius: CGFloat = 10
+    private static let sweep: CFTimeInterval = 1.3
+    private let strip = CALayer()
+    private let stripMask = CAShapeLayer()
+    private let base = CALayer()
+    private let highlight = CAGradientLayer()
+    private var configured: (size: CGSize, dark: Bool, reduceMotion: Bool)?
+    var reduceMotion = false { didSet { if reduceMotion != oldValue { needsLayout = true } } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        strip.mask = stripMask
+        highlight.startPoint = CGPoint(x: 0, y: 0.5)
+        highlight.endPoint = CGPoint(x: 1, y: 0.5)
+        strip.addSublayer(base)
+        strip.addSublayer(highlight)
+        layer?.addSublayer(strip)
+        setAccessibilityElement(false)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let size = bounds.size
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if let configured, configured.size == size, configured.dark == dark, configured.reduceMotion == reduceMotion { return }
+        configured = (size, dark, reduceMotion)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let thickness = Self.thickness
+        // Sublayer coordinates follow the backing layer's flipping.
+        let flipped = layer?.isGeometryFlipped == true
+        strip.frame = CGRect(x: 0, y: flipped ? 0 : size.height - thickness, width: size.width, height: thickness)
+        // Clip the strip to the page's rounded top corners.
+        let page = CGRect(x: 0, y: flipped ? 0 : thickness - size.height, width: size.width, height: size.height)
+        let radius = min(Self.radius, size.width / 2, size.height / 2)
+        stripMask.path = radius > 0 ? CGPath(roundedRect: page, cornerWidth: radius, cornerHeight: radius, transform: nil) : nil
+        let tint: NSColor = dark ? .white : .black
+        let low = Float(dark ? 0.16 : 0.12)
+        base.frame = strip.bounds
+        base.backgroundColor = tint.cgColor
+        base.opacity = low
+        base.removeAllAnimations()
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = low
+        pulse.toValue = low + 0.14
+        pulse.duration = (reduceMotion ? 1.6 : 1.1) / 2
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        base.add(pulse, forKey: "pulse")
+        highlight.removeAllAnimations()
+        highlight.isHidden = reduceMotion
+        guard !reduceMotion, size.width > 0 else { return }
+        let width = max(80, size.width * 0.3)
+        highlight.colors = [NSColor.clear.cgColor, tint.withAlphaComponent(dark ? 0.7 : 0.55).cgColor, NSColor.clear.cgColor]
+        highlight.bounds = CGRect(x: 0, y: 0, width: width, height: thickness)
+        highlight.position = CGPoint(x: -width / 2, y: thickness / 2)
+        let travel = CABasicAnimation(keyPath: "position.x")
+        travel.fromValue = -width / 2
+        travel.toValue = size.width + width / 2
+        travel.duration = Self.sweep
+        travel.repeatCount = .infinity
+        highlight.add(travel, forKey: "sweep")
     }
 }
 

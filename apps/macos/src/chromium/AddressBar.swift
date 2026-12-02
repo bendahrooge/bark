@@ -372,7 +372,7 @@ private struct AddressSuggestionRow: View {
             Group {
                 if let icon { Image(nsImage: icon).resizable().scaledToFit() }
                 else {
-                    Image(systemName: suggestion.symbol ?? (suggestion.isCommand ? "command" : suggestion.kind == "history" ? "clock" : "globe"))
+                    Image(systemName: suggestion.symbol ?? (suggestion.isCommand ? "command" : suggestion.kind == "history" ? "clock" : suggestion.kind == "search" ? "magnifyingglass" : "globe"))
                 }
             }
             .frame(width: 15, height: 15)

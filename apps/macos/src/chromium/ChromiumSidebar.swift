@@ -74,6 +74,16 @@ private struct TabFramesKey: PreferenceKey {
     }
 }
 
+/// Where the tab list's content sits in its page; it moves on every scroll.
+private struct TabContentOriginKey: PreferenceKey {
+    static let defaultValue: CGPoint = .zero
+    static func reduce(value: inout CGPoint, nextValue: () -> CGPoint) { value = nextValue() }
+}
+
+/// Holds the scrolled content origin without invalidating the sidebar, so
+/// scrolling does not re-render every row and the chrome around them.
+private final class TabContentOrigin { var point: CGPoint = .zero }
+
 private struct EnclosingScrollView: NSViewRepresentable {
     let configure: (NSScrollView) -> Void
     func makeNSView(context: Context) -> Reader { Reader() }
@@ -150,11 +160,19 @@ struct ChromiumSidebar: View {
     @GestureState private var tabGestureActive = false
     // Frames reported outside the pager, and by the active page inside it.
     @State private var sidebarFrames: [Int: CGRect] = [:]
+    // Page frames are relative to the scrolled tab content, so they stay put
+    // while scrolling; `tabContentOrigin` maps them into the sidebar on demand.
     @State private var pageFrames: [Int: CGRect] = [:]
+    @State private var tabContentOrigin = TabContentOrigin()
     private var pagerOrigin: CGPoint { sidebarFrames[Self.pagerKey]?.origin ?? .zero }
+    /// The scrolled tab content's origin in the sidebar's coordinate space.
+    private var tabContentSidebarOrigin: CGPoint {
+        let pager = pagerOrigin, content = tabContentOrigin.point
+        return CGPoint(x: pager.x + content.x, y: pager.y + content.y)
+    }
     /// Every reported frame, in the sidebar's coordinate space.
     private var tabFrames: [Int: CGRect] {
-        let origin = pagerOrigin
+        let origin = tabContentSidebarOrigin
         return sidebarFrames.merging(pageFrames.mapValues { $0.offsetBy(dx: origin.x, dy: origin.y) }) { $1 }
     }
     @State private var archiveNotice: ArchiveNotice?
@@ -167,6 +185,10 @@ struct ChromiumSidebar: View {
 
     var body: some View {
         GeometryReader { geometry in
+            if model.snapshot.sidebarCompact == true {
+                CompactSidebarRail(model: model, floating: floating)
+                    .clipShape(RoundedRectangle(cornerRadius: floating ? 12 : 0, style: .continuous))
+            } else {
             VStack(alignment: .leading, spacing: 0) {
                 ChromiumAddressBar(model: model).padding(.leading, 8).padding(.trailing, trailingInset).padding(.top, 5).padding(.bottom, 8)
                     .fixedSize(horizontal: false, vertical: true)
@@ -205,6 +227,7 @@ struct ChromiumSidebar: View {
                 }
                 // The native backdrop spans this content and the caption row.
                 .clipShape(RoundedRectangle(cornerRadius: floating ? 12 : 0, style: .continuous))
+            }
         }.accessibilityHidden(model.snapshot.sidebarCollapsed == true && model.snapshot.sidebarRevealed != true)
             .onChange(of: tabGestureActive) { dragging in
                 if !dragging {
@@ -332,6 +355,13 @@ struct ChromiumSidebar: View {
             }
             ScrollView(.vertical) {
                 tabList(tabs, space: space, interactive: interactive)
+                    // Rows report frames and drag locations relative to this
+                    // content, which scrolling does not change.
+                    .coordinateSpace(name: Self.dragSpace)
+                    .background(GeometryReader { geometry in
+                        Color.clear.preference(key: TabContentOriginKey.self,
+                                               value: geometry.frame(in: .named(Self.pageSpace)).origin)
+                    })
                     .background(EnclosingScrollView { scrollView in
                         guard interactive else { return }
                         model.tabScrollView = scrollView
@@ -343,6 +373,7 @@ struct ChromiumSidebar: View {
                         }
                     }.allowsHitTesting(false))
             }.scrollIndicators(interactive ? .automatic : .hidden)
+                .onPreferenceChange(TabContentOriginKey.self) { if interactive { tabContentOrigin.point = $0 } }
                 // The scrollbar overlays only the tabs; the resize target is
                 // hosted on the outer boundary, without reserving row width.
                 .frame(minHeight: 0, maxHeight: .infinity)
@@ -350,7 +381,7 @@ struct ChromiumSidebar: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .allowsHitTesting(interactive && !model.spaceInMotion)
         .accessibilityHidden(!interactive)
-        .coordinateSpace(name: Self.dragSpace)
+        .coordinateSpace(name: Self.pageSpace)
         .onPreferenceChange(TabFramesKey.self) { if interactive { pageFrames = $0 } })
     }
 
@@ -408,6 +439,7 @@ struct ChromiumSidebar: View {
                             HStack(spacing: 3) {
                                 Image(systemName: "arrow.down").font(.system(size: 9, weight: .semibold))
                                 Text("Clear").font(.system(size: 11, weight: .medium))
+                                if interactive && model.showShortcutHints { SidebarShortcutHint(keys: "⇧⌘K") }
                             }.padding(.horizontal, 6).frame(height: 20).contentShape(Rectangle())
                         }.buttonStyle(SidebarButtonStyle()).foregroundStyle(.secondary)
                             .help("Archive unpinned tabs (⇧⌘K)").accessibilityLabel("Archive unpinned tabs")
@@ -423,6 +455,10 @@ struct ChromiumSidebar: View {
                 HStack(spacing: 10) {
                     Image(systemName: "plus").frame(width: 16).accessibilityHidden(true)
                     Text("New tab")
+                    if interactive && model.showShortcutHints {
+                        Spacer()
+                        SidebarShortcutHint(keys: "⌘T")
+                    }
                 }.font(.system(size: 13)).foregroundStyle(.secondary)
                     .padding(.horizontal, 11).frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: 34).contentShape(Rectangle())
@@ -457,6 +493,9 @@ struct ChromiumSidebar: View {
             ForEach(favorites) { tab in
                 reorderSlot(tab.id) {
                     FavoriteTile(model: model, tab: tab, showsTitle: favorites.count == 1)
+                        .overlay(alignment: .topLeading) {
+                            if let keys = model.shortcutHint(for: tab) { SidebarShortcutHint(keys: keys).padding(3) }
+                        }
                         .opacity(tabDrag?.id == tab.id ? 0 : 1)
                         .simultaneousGesture(tabDragGesture(tab.id, fromFavorites: true),
                                              including: tab.isElsewhere ? .subviews : .all)
@@ -494,6 +533,7 @@ struct ChromiumSidebar: View {
     }
 
     private static let dragSpace = "BarkSidebar"
+    private static let pageSpace = "BarkSidebarPage"
     private static let pinBoundaryKey = -1
     private static let addressKey = -2
     private static let gridKey = -3
@@ -541,6 +581,11 @@ struct ChromiumSidebar: View {
                     MiddleClickCatcher {
                         if tab.sessionClosed != true { model.close(tab) }
                     }.accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if interactive, let keys = model.shortcutHint(for: tab) {
+                    SidebarShortcutHint(keys: keys).padding(.trailing, 5)
                 }
             }
             .opacity(interactive && tabDrag?.id == tab.id ? 0 : 1)
@@ -675,7 +720,7 @@ struct ChromiumSidebar: View {
     private func tabDragGesture(_ id: Int, fromFavorites: Bool, compact: Bool = false) -> some Gesture {
         // Rows inside the pager report locations in the active page's space.
         func location(_ point: CGPoint) -> CGPoint {
-            let origin = fromFavorites ? .zero : pagerOrigin
+            let origin = fromFavorites ? .zero : tabContentSidebarOrigin
             return CGPoint(x: point.x + origin.x, y: point.y + origin.y)
         }
         return DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.dragSpace))
@@ -1202,7 +1247,7 @@ struct ChromiumSidebar: View {
         // region so the panel's rightmost controls stay inside its hover area.
         let panelRight = model.hostView.map { $0.convert($0.bounds, to: nil).maxX } ?? 0
         return point.y >= 0 && point.y < window.frame.height &&
-            point.x >= 0 && point.x <= (revealed ? max(panelRight, (model.snapshot.sidebarWidth ?? 260) + 8) + 12 : 16)
+            point.x >= 0 && point.x <= (revealed ? max(panelRight, model.snapshot.panelWidth + 8) + 12 : 16)
     }
     private func trackPointer(_ point: NSPoint) {
         lastPointer = point

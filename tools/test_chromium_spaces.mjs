@@ -204,6 +204,32 @@ try {
   assert.ok(current.tabs.find(tab => tab.url === urls.personal)?.active, 'Selecting a tab updates the space’s last used tab');
   checks.push('Switching back to a space reopens the tab last used in it');
 
+  // Closing the active tab shows the tab last used in its space, never the
+  // strip neighbor or opener, which can be another space's.
+  const closing = base + '/personal-closing';
+  const neighbor = base + '/research-neighbor';
+  await command('navigateNew', {windowId: firstWindow, text: closing});
+  state = await waitState(state => visible(state)[0]?.tabs.some(tab => tab.url === closing && tab.active), 'tab to close');
+  await command('select', {windowId: firstWindow, id: visible(state)[0].tabs.find(tab => tab.url === lastUsed).id});
+  await command('select', {windowId: firstWindow, id: visible(state)[0].tabs.find(tab => tab.url === closing).id});
+  await select(research, firstWindow);
+  await command('navigateNew', {windowId: firstWindow, text: neighbor});
+  state = await waitState(state => visible(state)[0]?.tabs.some(tab => tab.url === neighbor && tab.active), 'other space tab');
+  const neighborId = visible(state)[0].tabs.find(tab => tab.url === neighbor).id;
+  current = await select(personal, firstWindow);
+  assert.ok(current.tabs.find(tab => tab.url === closing)?.active);
+  await command('testCloseTab', {windowId: firstWindow});
+  state = await waitState(state => visible(state)[0] && !visible(state)[0].tabs.some(tab => tab.url === closing), 'close active tab');
+  current = visible(state)[0];
+  assert.equal(current.activeSpaceId, personal, 'Closing a tab keeps the window in its space');
+  assert.equal(current.tabs.find(tab => tab.active)?.url, lastUsed, 'Closing a tab shows the tab last used in its space');
+  await select(research, firstWindow);
+  await command('select', {windowId: firstWindow, id: researchTab.id});
+  await command('close', {windowId: firstWindow, id: neighborId});
+  await waitState(state => !visible(state)[0]?.tabs.some(tab => tab.id === neighborId), 'close other space tab');
+  current = await select(personal, firstWindow);
+  checks.push('Closing the active tab returns to the tab last used in the same space');
+
   await command('createProfile', {windowId: firstWindow, text: 'Work Profile'});
   state = await waitState(state => visible(state)[0]?.profiles.some(profile => profile.name === 'Work Profile'), 'create profile');
   current = visible(state)[0];

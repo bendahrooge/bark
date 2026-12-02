@@ -4,6 +4,7 @@
 #include "bark/lazy_tab.h"
 #include "bark/native_ui_mac.h"
 #include "bark/pinned_tab_close.h"
+#include "bark/tab_close_selection.h"
 #include "bark/space_catalog.h"
 #include "bark/space_tab_data.h"
 #include "bark/mac/space_test_driver.h"
@@ -13,6 +14,7 @@
 #import <objc/runtime.h>
 
 #include <algorithm>
+#include <tuple>
 #include <cmath>
 #include <initializer_list>
 #include <map>
@@ -60,6 +62,7 @@
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/infobars/confirm_infobar_creation_allowlist.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/browser/permissions/permission_actions_history_factory.h"
@@ -172,6 +175,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/base/base_window.h"
+#import "ui/base/cocoa/macos27_sdk.h"
 #include "ui/compositor/compositor.h"
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/image/image.h"
@@ -266,6 +270,7 @@ DEFINE_UI_CLASS_PROPERTY_KEY(views::View*, kLittleExtensionsAnchor, nullptr)
 constexpr int kLittleHeaderHeight = 46;
 constexpr NSString* kSidebarWidth = @"BarkChromium.SidebarWidth";
 constexpr NSString* kSidebarCollapsed = @"BarkChromium.SidebarCollapsed";
+constexpr NSString* kSidebarCompact = @"BarkChromium.SidebarCompact";
 constexpr char kSavedSessionTitle[] = "bark.saved_session_title";
 constexpr char kCheckedPinHistory[] = "bark.checked_pin_history";
 struct SavedSessionTitle : base::SupportsUserData::Data {
@@ -432,6 +437,91 @@ std::string SuggestionFaviconPNG(const gfx::Image& image, size_t max_bytes) {
   return png && png->size() <= max_bytes ? base::Base64Encode(*png) : std::string();
 }
 
+// MARK: Calendar badges
+
+// Calendar sites whose pages list the person's meetings.
+bool IsCalendarPage(const GURL& url) {
+  if (!url.SchemeIs(url::kHttpsScheme)) return false;
+  const std::string_view host = url.host();
+  if (host == "calendar.google.com") return true;
+  return (host == "outlook.office.com" || host == "outlook.office365.com" || host == "outlook.live.com") &&
+         url.path().starts_with("/calendar");
+}
+
+// Reads the meetings of the next day from a calendar page. Event chips on
+// these sites carry an accessible description holding the time range and the
+// date, such as "11am to 12pm, Team sync, Accepted, December 1, 2026". It runs
+// in an isolated world, so the page cannot see or change it.
+constexpr char16_t kCalendarScript[] = uR"JS((() => {
+  const now = Date.now(), horizon = now + 24 * 3600e3;
+  const range = /(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\.?|(\d{1,2})(?::(\d{2}))/i;
+  const span = /(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s*m\.?)?\s*(?:to|–|—|-)\s*(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s*m\.?)?/i;
+  const day = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2},? \d{4}|\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{4})\b/;
+  const weekday = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*$/i;
+  const hour = (h, m, meridiem) => (meridiem ? h % 12 + (meridiem.toLowerCase() === 'p' ? 12 : 0) : h) * 60 + (+m || 0);
+  const parse = (label) => {
+    if (/\b(declined|all day)\b/i.test(label)) return null;
+    const time = label.match(span), date = label.match(day);
+    if (!time || !date || !(time[2] || time[3] || time[5] || time[6])) return null;
+    const midnight = Date.parse(date[1].replace(/\./g, ''));
+    if (isNaN(midnight)) return null;
+    const end = hour(+time[4], time[5], time[6]);
+    let start = hour(+time[1], time[2], time[3] || time[6]);
+    // "11 to 1pm" starts in the morning.
+    if (!time[3] && time[6] && start > end) start = hour(+time[1], time[2], time[6] === 'p' || time[6] === 'P' ? 'a' : 'p');
+    const from = midnight + start * 60e3;
+    let to = midnight + end * 60e3;
+    if (to <= from) to += 24 * 3600e3;
+    const title = label.split(/,\s*/).map(s => s.trim()).find(s => s && !span.test(s) && !day.test(s) &&
+        !weekday.test(s) && !/^\d{1,2}$|^\d{4}$/.test(s)) || '';
+    return {start: from, end: to, title: title.slice(0, 120)};
+  };
+  const seen = new Set(), events = [];
+  const chips = document.querySelectorAll('[data-eventid], [data-eventchip], [role="button"][aria-label]');
+  for (const chip of Array.from(chips).slice(0, 600)) {
+    const labels = [chip.getAttribute('aria-label') || ''];
+    for (const node of chip.querySelectorAll('div, span'))
+      if (!node.firstElementChild && node.textContent.length < 400) labels.push(node.textContent);
+    for (const label of labels) {
+      if (!range.test(label)) continue;
+      const event = parse(label);
+      if (!event) continue;
+      const key = event.start + '|' + event.title;
+      if (!seen.has(key) && event.end > now && event.start < horizon) { seen.add(key); events.push(event); }
+      break;
+    }
+  }
+  return events.sort((a, b) => a.start - b.start).slice(0, 8);
+})())JS";
+
+// The meetings last read from a tab's calendar page.
+struct CalendarEvents : base::SupportsUserData::Data {
+  explicit CalendarEvents(base::ListValue list) : events(std::move(list)) {}
+  base::ListValue events;
+};
+constexpr char kCalendarEvents[] = "bark.calendar_events";
+
+// Keeps only well-formed events from what the page script returned.
+base::ListValue CalendarEventList(const base::Value& result) {
+  base::ListValue events;
+  const auto* list = result.GetIfList();
+  if (!list) return events;
+  for (const auto& item : *list) {
+    const auto* event = item.GetIfDict();
+    if (!event || events.size() >= 8) continue;
+    const auto start = event->FindDouble("start");
+    const auto end = event->FindDouble("end");
+    const auto* title = event->FindString("title");
+    if (!start || !end || *end <= *start || (title && title->size() > 512)) continue;
+    base::DictValue clean;
+    clean.Set("start", *start);
+    clean.Set("end", *end);
+    clean.Set("title", title ? *title : std::string());
+    events.Append(std::move(clean));
+  }
+  return events;
+}
+
 const base::DictValue* CachedPinPage(const base::DictValue& meta, const GURL& url) {
   for (const char* key : {"pinPage", "visitedPage"}) {
     const auto* page = meta.FindDict(key);
@@ -482,6 +572,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
         catalog_(g_browser_process->local_state()) {
     Instances().push_back(this);
     PinnedTabCloser() = &HandlePinnedClose;
+    TabCloseSelector() = &ChooseTabAfterClose;
     NewTabComposer() = &ComposeNewTab;
     NewWindowComposer() = &ComposeNewWindow;
     PreferencesPresenter() = &ShowNativePreferences;
@@ -502,9 +593,12 @@ class SidebarMac::Impl : public TabStripModelObserver,
                            base::BindRepeating(&Impl::AutoArchive, base::Unretained(this)));
       DefaultAutoPictureInPicture();
     }
+    calendar_timer_.Start(FROM_HERE, base::Seconds(30),
+                          base::BindRepeating(&Impl::PollCalendars, base::Unretained(this)));
     NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:kSidebarWidth];
     width_ = saved ? std::clamp<int>(saved, 200, 400) : 260;
     collapsed_ = [[NSUserDefaults standardUserDefaults] boolForKey:kSidebarCollapsed];
+    compact_ = [[NSUserDefaults standardUserDefaults] boolForKey:kSidebarCompact];
     sidebar_progress_ = collapsed_ ? 0 : 1;
     // Native Chromium bubbles need Views anchors in the same widget. These
     // noninteractive views track the corresponding Swift controls.
@@ -611,6 +705,11 @@ class SidebarMac::Impl : public TabStripModelObserver,
   static constexpr int kFloatingInset = 8;
   // Keep in sync with SidebarBackdropView.shadowMargin.
   static constexpr int kShadowMargin = 24;
+  // The compact rail shows icons only; it still clears the traffic lights.
+  // Keep in sync with ChromiumSnapshot.compactSidebarWidth.
+  static constexpr int kCompactWidth = 72;
+
+  int PanelWidth() const { return compact_ ? kCompactWidth : width_; }
 
   bool CanShow() const {
     return !fullscreen_utils::IsInContentFullscreen(view_->browser()) &&
@@ -626,7 +725,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
   }
 
   int width() const {
-    return !collapsed_ && CanShow() ? width_ : 0;
+    return !collapsed_ && CanShow() ? PanelWidth() : 0;
   }
 
   void Layout() {
@@ -654,7 +753,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       geometry.Set("panes", std::move(panes));
       if (auto json = base::WriteJson(geometry)) BarkSwiftPageFrameUpdate(page_frame_swift_, json->c_str());
     }
-    const int sidebar_width = width_;
+    const int sidebar_width = PanelWidth();
     const bool shown = can_show && (!collapsed_ || revealed_ || sidebar_progress_ > 0);
     host_->SetVisible(shown);
     // Keep the native hosts alive until the fade finishes, then remove them
@@ -675,7 +774,9 @@ class SidebarMac::Impl : public TabStripModelObserver,
     backdrop_host_->SetBounds(panel_x - shadow, inset - shadow,
                               sidebar_width + shadow * 2, panel_height + shadow * 2);
     host_->SetBounds(panel_x, top + inset, sidebar_width, std::max(0, panel_height - top));
-    header_host_->SetVisible(shown);
+    // The compact rail is too narrow for the header row; it hosts its own
+    // sidebar controls beneath the traffic lights instead.
+    header_host_->SetVisible(shown && !compact_);
     // Fullscreen hides the caption buttons, so the header no longer needs to
     // clear the space they normally occupy.
     const int header_leading = view_->IsFullscreen() ? 10 : 84;
@@ -683,7 +784,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
                            std::max(28, sidebar_width - header_leading - (collapsed_ ? 8 : 1)), 28);
     // Keep the generous resize target on the actual boundary. Reserving it
     // inside the Swift tab list creates a visible gutter beside every row.
-    resize_host_->SetVisible(shown);
+    resize_host_->SetVisible(shown && !compact_);
     resize_host_->SetBounds(panel_x + sidebar_width - 1, top + inset,
                             12, std::max(0, panel_height - top));
     const double progress = std::clamp(sidebar_progress_, 0.0, 1.0);
@@ -718,7 +819,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
       traffic_lights_managed_ = true;
     }
     const bool expanded = !collapsed_ || revealed_;
-    site_anchor_->SetBounds(expanded ? sidebar_width - (collapsed_ ? 39 : 32) + panel_x : 84,
+    site_anchor_->SetBounds(!expanded ? 84 : compact_ ? panel_x + (sidebar_width - 24) / 2
+                                                 : sidebar_width - (collapsed_ ? 39 : 32) + panel_x,
                             expanded ? top + inset + 9 : 5, 24, 28);
     // The address bar has no extensions button; extension popups open from
     // the menu bar and hang beneath the site controls button instead.
@@ -951,6 +1053,10 @@ class SidebarMac::Impl : public TabStripModelObserver,
       item.target = menu.delegate;
       item.enabled = enabled;
       item.image = image;
+      // macOS 27 hides custom images in menu bar menus unless asked.
+      if (@available(macOS 27, *)) {
+        if (image) item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+      }
       item.representedObject = @{@"action": action,
           @"window": @(host ? host->view_->browser()->GetSessionID().id() : -1)};
       [menu addItem:item];
@@ -968,19 +1074,42 @@ class SidebarMac::Impl : public TabStripModelObserver,
     });
     for (auto* action : actions) {
       auto* active = host->tabs_->GetActiveWebContents();
-      // The same icon the toolbar shows, sized to a menu item's image slot.
-      NSImage* image = nil;
-      const auto icon = action->GetIcon(active, gfx::Size(16, 16));
-      if (!icon.IsEmpty()) {
-        image = gfx::Image(icon.Rasterize(host->view_->GetColorProvider())).AsNSImage();
-        image.size = NSMakeSize(16, 16);
-      }
       add(base::SysUTF16ToNSString(action->GetActionName()), base::SysUTF8ToNSString(action->GetId()),
-          action->IsEnabled(active), image);
+          action->IsEnabled(active), ExtensionMenuIcon(host, action));
     }
     if (actions.empty()) add(host ? @"No enabled extensions" : @"Open a browser window to use extensions", @"", false);
     [menu addItem:NSMenuItem.separatorItem];
     add(@"Manage Extensions…", @"bark.manageExtensions", host != nullptr);
+    // Extension icons load asynchronously and draw transparent until they
+    // arrive, so redraw them while the menu is open; AppKit updates in place.
+    if (!actions.empty())
+      for (int delay : {120, 600})
+        base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+            FROM_HERE, base::BindOnce(&RefreshExtensionsMenuIcons), base::Milliseconds(delay));
+  }
+  // The same icon the toolbar shows, sized to a menu item's image slot.
+  static NSImage* ExtensionMenuIcon(Impl* host, ToolbarActionViewModel* action) {
+    const auto icon = action->GetIcon(host->tabs_->GetActiveWebContents(), gfx::Size(16, 16));
+    if (icon.IsEmpty()) return nil;
+    NSImage* image = gfx::Image(icon.Rasterize(host->view_->GetColorProvider())).AsNSImage();
+    image.size = NSMakeSize(16, 16);
+    return image;
+  }
+  static void RefreshExtensionsMenuIcons() {
+    auto* host = ActiveMenuHost();
+    if (!host) return;
+    auto* container = ExtensionsContainer::From(*host->view_->browser());
+    if (!container) return;
+    NSMenu* menu = nil;
+    for (NSMenuItem* item in NSApp.mainMenu.itemArray)
+      if ([item.identifier isEqualToString:@"BarkExtensionsMenu"]) menu = item.submenu;
+    const int window = host->view_->browser()->GetSessionID().id();
+    for (NSMenuItem* item in menu.itemArray) {
+      NSDictionary* value = item.representedObject;
+      if (!item.image || ![value isKindOfClass:NSDictionary.class] || [value[@"window"] intValue] != window) continue;
+      if (auto* action = container->GetActionForId(base::SysNSStringToUTF8(value[@"action"])))
+        if (NSImage* image = ExtensionMenuIcon(host, action)) item.image = image;
+    }
   }
   static void InvokeExtensionsMenu(NSMenuItem* item) {
     auto* host = ActiveMenuHost();
@@ -1033,6 +1162,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     return id != infobars::InfoBarDelegate::DEFAULT_BROWSER_INFOBAR_DELEGATE &&
            id != infobars::InfoBarDelegate::PIN_INFOBAR_DELEGATE &&
            id != infobars::InfoBarDelegate::PDF_INFOBAR_DELEGATE &&
+           id != infobars::InfoBarDelegate::SESSION_RESTORE_INFOBAR_DELEGATE &&
            notice->delegate()->GetPriority() != infobars::InfoBarDelegate::InfobarPriority::kLow;
   }
 
@@ -1495,7 +1625,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
           if (auto leave = request.FindInt("leaveAfter")) {
             base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE,
                 base::BindOnce(&Impl::PostTestPointer, host->weak_factory_.GetWeakPtr(),
-                               host->width_ + 100.0, 300.0),
+                               host->PanelWidth() + 100.0, 300.0),
                 base::Milliseconds(std::clamp(*leave, 1, 1000)));
           }
         }
@@ -2062,6 +2192,39 @@ class SidebarMac::Impl : public TabStripModelObserver,
         if (destination != target) tabs_->MoveWebContentsAt(target, destination, false);
       }
     }
+    QueueGroupSnapshot();
+  }
+
+  // MARK: Calendar badges
+
+  // Asks each loaded calendar tab for its next meetings. The sidebar counts
+  // down to them itself, so pages are read only to notice changes.
+  void PollCalendars() {
+    if (!tabs_ || tabs_->closing_all()) return;
+    for (int i = 0; i < tabs_->count(); ++i) {
+      auto* contents = tabs_->GetWebContentsAt(i);
+      auto* frame = contents->GetPrimaryMainFrame();
+      if (!IsCalendarPage(contents->GetLastCommittedURL()) || contents->WasDiscarded() || !frame->IsRenderFrameLive()) {
+        if (contents->GetUserData(kCalendarEvents)) {
+          contents->RemoveUserData(kCalendarEvents);
+          QueueGroupSnapshot();
+        }
+        continue;
+      }
+      frame->ExecuteJavaScriptInIsolatedWorld(
+          kCalendarScript,
+          base::BindOnce(&Impl::ReceiveCalendar, weak_factory_.GetWeakPtr(), contents->GetWeakPtr()),
+          ISOLATED_WORLD_ID_CHROME_INTERNAL);
+    }
+  }
+
+  void ReceiveCalendar(base::WeakPtr<content::WebContents> contents, base::Value result) {
+    if (!contents || !tabs_ || tabs_->GetIndexOfWebContents(contents.get()) == TabStripModel::kNoTab) return;
+    auto events = CalendarEventList(result);
+    auto* current = static_cast<CalendarEvents*>(contents->GetUserData(kCalendarEvents));
+    if (current ? current->events == events : events.empty()) return;
+    if (events.empty()) contents->RemoveUserData(kCalendarEvents);
+    else contents->SetUserData(kCalendarEvents, std::make_unique<CalendarEvents>(std::move(events)));
     QueueGroupSnapshot();
   }
 
@@ -3520,7 +3683,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
     // Reveal only when the target is not already on screen at full opacity.
     const bool reveal = !outgoing.empty() &&
         (!browser->GetWindow()->IsVisible() || target->concealed_);
-    target->width_ = width_; target->collapsed_ = collapsed_; target->revealed_ = false;
+    target->width_ = width_; target->compact_ = compact_;
+    target->collapsed_ = collapsed_; target->revealed_ = false;
     target->SetSidebarPresentation(false);
     target->MatchWindowFrame(frame_source);
     target->view_->InvalidateLayout();
@@ -3713,6 +3877,9 @@ class SidebarMac::Impl : public TabStripModelObserver,
     }
     tab.Set("faviconValid", !favicon.empty());
     if (!favicon.empty()) tab.Set("favicon", std::move(favicon));
+    if (const auto* calendar = static_cast<CalendarEvents*>(contents->GetUserData(kCalendarEvents));
+        calendar && IsCalendarPage(contents->GetLastCommittedURL()))
+      tab.Set("calendarEvents", calendar->events.Clone());
     return tab;
   }
 
@@ -3912,6 +4079,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
       }
     }
     add("toggleSidebar", "Toggle Sidebar", "Show or hide the sidebar · ⌘S", "sidebar.left", "toggleSidebar");
+    add("toggleCompactSidebar", compact_ ? "Expand Sidebar" : "Compact Sidebar",
+        "Switch between the full sidebar and an icon rail · ⌃⌘S", "sidebar.squares.left", "toggleCompactSidebar");
     add("downloads", "Downloads", "View downloaded files", "arrow.down.circle", "downloads");
     add("history", "History", "View browsing history", "clock", "history");
     add("extensions", "Manage Extensions", "Manage this profile’s extensions", "puzzlepiece.extension", "extensions");
@@ -3989,13 +4158,15 @@ class SidebarMac::Impl : public TabStripModelObserver,
       }
     } else {
       if (!autocomplete_) {
-        // History only: no search provider, so typing is not sent to a
-        // search engine while the address bar is open.
+        // The search provider offers past searches from history, and asks the
+        // default engine for suggestions only when the profile's "search
+        // suggestions" setting is on (never in incognito).
         autocomplete_ = std::make_unique<AutocompleteController>(
             std::make_unique<ChromeAutocompleteProviderClient>(view_->GetProfile()),
             AutocompleteControllerConfig{
                 .provider_types = static_cast<int>(AutocompleteProvider::Type::kHistoryQuick) |
-                                  static_cast<int>(AutocompleteProvider::Type::kHistoryUrl)});
+                                  static_cast<int>(AutocompleteProvider::Type::kHistoryUrl) |
+                                  static_cast<int>(AutocompleteProvider::Type::kSearch)});
         autocomplete_->AddObserver(this);
       }
       AutocompleteInput input(base::UTF8ToUTF16(query), metrics::OmniboxEventProto::OTHER,
@@ -4054,8 +4225,17 @@ class SidebarMac::Impl : public TabStripModelObserver,
       for (const auto& match : autocomplete_->result()) {
         if (items.size() >= kMaxSuggestions) break;
         const GURL& url = match.destination_url;
+        // Return already searches the typed text; the hint beside the field says so.
+        if (match.type == omnibox::AutocompleteMatchType::kSearchWhatYouTyped) continue;
         if (!url.is_valid() || !seen.insert(url.spec()).second) continue;
         base::DictValue item;
+        if (AutocompleteMatch::IsSearchType(match.type)) {
+          item.Set("kind", "search");
+          item.Set("title", base::UTF16ToUTF8(match.contents));
+          item.Set("url", url.spec());
+          items.Append(std::move(item));
+          continue;
+        }
         const bool typed = match.type == omnibox::AutocompleteMatchType::kUrlWhatYouTyped;
         item.Set("kind", typed ? "url" : "history");
         item.Set("title", base::UTF16ToUTF8(typed ? match.contents : match.description));
@@ -4355,6 +4535,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     state.Set("sidebarCollapsed", collapsed_);
     state.Set("sidebarRevealed", revealed_);
     state.Set("sidebarWidth", width_);
+    state.Set("sidebarCompact", compact_);
     state.Set("tabs", std::move(tab_list));
     state.Set("archiveGeneration", archive_generation_);
     state.Set("favorites", std::move(favorites));
@@ -4427,16 +4608,51 @@ class SidebarMac::Impl : public TabStripModelObserver,
     return !IsPrivate() && GetTabSpace(contents) == kFavoritesSpace;
   }
 
+  // The tab to show when the tabs at [start, start + count) go away: the one
+  // used most recently in the active space, then the most recent Favorite.
+  // Open tabs come first so this doesn't wake a dormant pin; those are only
+  // considered with `wake_dormant`. -1 when the space has nothing to show.
+  int RecentTabInActiveSpace(int start, int count, bool wake_dormant) const {
+    int best = -1;
+    std::tuple<int, size_t, double> best_rank;
+    for (int i = 0; i < tabs_->count(); ++i) {
+      if (i >= start && i < start + count) continue;
+      auto* candidate = tabs_->GetWebContentsAt(i);
+      const bool favorite = IsFavorite(candidate);
+      if (!InActiveSpace(i) && !favorite) continue;
+      const bool dormant = candidate->GetController().NeedsReload();
+      if (dormant && !wake_dormant) continue;
+      // Lower ranks first: tier, then Control-Tab recency, then the last time
+      // the tab was seen (which survives a restart).
+      const int id = sessions::SessionTabHelper::IdForTab(candidate).id();
+      const size_t recency = std::ranges::find(recent_tabs_, id) - recent_tabs_.begin();
+      const double seen = recency < recent_tabs_.size()
+          ? 0 : ReadTabMeta(candidate).FindDouble("lastActive").value_or(0);
+      const std::tuple<int, size_t, double> rank{(dormant ? 2 : 0) + (favorite ? 1 : 0), recency, -seen};
+      if (best < 0 || rank < best_rank) { best = i; best_rank = rank; }
+    }
+    return best;
+  }
+
+  // Chromium asks before closing the active tab which tab to show next. Keep
+  // the window in its space: Chromium would pick a neighbor in the strip,
+  // which can belong to another space.
+  static int ChooseTabAfterClose(const TabStripModel* model, int start, int count) {
+    for (auto* host : Instances()) {
+      if (host->tabs_ != model) continue;
+      if (host->IsPrivate() || host->tabs_->closing_all() || host->group_->closing) return -1;
+      const int active = model->active_index();
+      if (active < start || active >= start + count) return -1;
+      return host->RecentTabInActiveSpace(start, count, true);
+    }
+    return -1;
+  }
+
   // Before a tab leaves this window, show another of the space's tabs.
   void SelectAwayFrom(content::WebContents* contents) {
     if (tabs_->GetActiveWebContents() != contents) return;
-    int next = -1;
-    for (int i = 0; i < tabs_->count(); ++i) {
-      auto* candidate = tabs_->GetWebContentsAt(i);
-      if (candidate == contents || (!InActiveSpace(i) && !IsFavorite(candidate)) ||
-          candidate->GetController().NeedsReload()) continue;
-      if (next < 0 || (tabs_->IsTabPinned(next) && !tabs_->IsTabPinned(i))) next = i;
-    }
+    const int index = tabs_->GetIndexOfWebContents(contents);
+    const int next = RecentTabInActiveSpace(index, 1, false);
     if (next >= 0) tabs_->ActivateTabAt(next);
     // Keep the source workspace (including its other profile hosts) alive
     // without waking a dormant pin when its last open tab leaves.
@@ -4828,15 +5044,9 @@ class SidebarMac::Impl : public TabStripModelObserver,
     if (!was_active && IsDormantPin(contents.get())) return;
     Unsplit(index);
     if (tabs_->GetActiveWebContents() == contents.get()) {
-      int next = -1;
-      // Closing a pin must not wake another dormant pin. Prefer an open
-      // ordinary tab in this space, then an already loaded pin, then a blank.
-      for (int i = 0; i < tabs_->count(); ++i) {
-        auto* candidate = tabs_->GetWebContentsAt(i);
-        if (candidate == contents.get() || (!InActiveSpace(i) && !IsFavorite(candidate)) ||
-            candidate->GetController().NeedsReload()) continue;
-        if (next < 0 || (tabs_->IsTabPinned(next) && !tabs_->IsTabPinned(i))) next = i;
-      }
+      // Closing a pin must not wake another dormant pin. Show the open tab
+      // last used in this space, else a blank.
+      const int next = RecentTabInActiveSpace(tabs_->GetIndexOfWebContents(contents.get()), 1, false);
       if (next >= 0) tabs_->ActivateTabAt(next);
       else NavigateTo(GURL("about:blank"), true);
     }
@@ -4998,7 +5208,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
         return;
       }
       if (*action == "closePinnedSession") return;
-      tabs_->CloseWebContentsAt(index, CLOSE_USER_GESTURE);
+      // Record the tab so Reopen Closed Tab (⇧⌘T, ⌃Z) can bring it back.
+      tabs_->CloseWebContentsAt(index, CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
       return;  // Closing the last tab may destroy this browser window.
     } else if (*action == "pin" && tabs_->ContainsIndex(index) && !IsPrivate()) {
       tabs_->SetTabPinned(index, !tabs_->IsTabPinned(index));
@@ -5091,6 +5302,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
       chrome::ShowSiteSettings(browser, active->GetLastCommittedURL());
     } else if (*action == "findInPage" && active) {
       chrome::Find(browser);
+    } else if (*action == "reopenClosedTab" && chrome::IsCommandEnabled(browser, IDC_RESTORE_TAB)) {
+      chrome::ExecuteCommand(browser, IDC_RESTORE_TAB);
     } else if (*action == "inspectPage" && active && chrome::IsCommandEnabled(browser, IDC_DEV_TOOLS)) {
       chrome::ExecuteCommand(browser, IDC_DEV_TOOLS);
     } else if (*action == "extensionMenu") {
@@ -5317,6 +5530,19 @@ class SidebarMac::Impl : public TabStripModelObserver,
       if (!incognito)
         [[NSUserDefaults standardUserDefaults] setBool:collapsed_ forKey:kSidebarCollapsed];
       SetSidebarPresentation(true);
+    } else if (*action == "toggleCompactSidebar") {
+      // Compact is a docked layout: switching to it also shows the sidebar.
+      compact_ = !compact_;
+      const bool was_collapsed = collapsed_;
+      collapsed_ = false;
+      revealed_ = false;
+      if (!incognito) {
+        [[NSUserDefaults standardUserDefaults] setBool:compact_ forKey:kSidebarCompact];
+        [[NSUserDefaults standardUserDefaults] setBool:collapsed_ forKey:kSidebarCollapsed];
+      }
+      if (was_collapsed) SetSidebarPresentation(true);
+      view_->InvalidateLayout();
+      QueueSnapshot();
     } else if (*action == "revealSidebar" && text) {
       const bool reveal = collapsed_ && *text == "true";
       if (revealed_ != reveal) {
@@ -5461,6 +5687,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
   base::RepeatingTimer site_controls_timer_;
   base::TimeTicks last_snapshot_;
   bool collapsed_ = false;
+  bool compact_ = false;
   bool revealed_ = false;
   bool traffic_lights_managed_ = false;
   double sidebar_progress_ = 1;
@@ -5495,6 +5722,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
   // The tab the sidebar's media player showed last.
   int media_tab_ = -1;
   base::RepeatingTimer archive_timer_;
+  base::RepeatingTimer calendar_timer_;
   std::vector<std::unique_ptr<Popup>> popups_;
   RAW_PTR_EXCLUSION void* promotion_cover_ = nullptr;
   base::WeakPtr<content::WebContents> covered_contents_;

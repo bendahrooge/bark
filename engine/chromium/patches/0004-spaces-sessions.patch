@@ -544,7 +544,17 @@ diff --git a/chrome/browser/ui/startup/startup_tab.h b/chrome/browser/ui/startup
 diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
 --- a/chrome/browser/ui/tabs/BUILD.gn
 +++ b/chrome/browser/ui/tabs/BUILD.gn
-@@ -782,6 +782,10 @@ if (!is_android) {
+@@ -428,6 +428,9 @@ if (!is_android) {
+       "//components/tab_groups",
+       "//components/web_modal",
+     ]
++    if (is_mac) {
++      deps += [ "//bark:tab_close_selection" ]
++    }
+   }
+ 
+   source_set("tabs") {
+@@ -782,6 +785,10 @@ if (!is_android) {
        ]
      }
  
@@ -635,3 +645,32 @@ diff --git a/chrome/browser/ui/tabs/pinned_tab_codec.cc b/chrome/browser/ui/tabs
    }
  }
  
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -39,6 +39,9 @@
+ #include "base/trace_event/trace_event.h"
+ #include "base/types/pass_key.h"
+ #include "build/build_config.h"
++#if BUILDFLAG(IS_MAC)
++#include "bark/tab_close_selection.h"
++#endif
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
+@@ -6238,6 +6241,15 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+   const gfx::Range block_tabs =
+       gfx::Range(start_index, start_index + block_size);
+ 
++#if BUILDFLAG(IS_MAC)
++  // Bark: stay in the closing tab's Space, on the tab last used there.
++  if (const int chosen = bark::ChooseTabAfterClose(this, start_index, block_size);
++      ContainsIndex(chosen) &&
++      (chosen < start_index || chosen >= start_index + block_size)) {
++    return GetTabIndexAfterClosing(chosen, block_tabs);
++  }
++#endif
++
+   // Applies the ranked preferences in order, considering only the tabs that the
+   // caller deems selectable. `focused_group` restricts the candidates to the
+   // tabs the user is allowed to activate while that group is focused; when it

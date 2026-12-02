@@ -579,7 +579,35 @@ diff --git a/chrome/browser/ui/views/user_education/browser_user_education_servi
 diff --git a/testing/variations/fieldtrial_testing_config.json b/testing/variations/fieldtrial_testing_config.json
 --- a/testing/variations/fieldtrial_testing_config.json
 +++ b/testing/variations/fieldtrial_testing_config.json
-@@ -13689,23 +13689,6 @@
+@@ -4964,27 +4964,6 @@
+             ]
+         }
+     ],
+-    "ChromnientTextSelectionContextMenuEntrypoint": [
+-        {
+-            "platforms": [
+-                "chromeos",
+-                "linux",
+-                "mac",
+-                "windows"
+-            ],
+-            "experiments": [
+-                {
+-                    "name": "Enabled_Contextualized",
+-                    "params": {
+-                        "contextualize": "true"
+-                    },
+-                    "enable_features": [
+-                        "LensOverlayTextSelectionContextMenuEntrypoint"
+-                    ]
+-                }
+-            ]
+-        }
+-    ],
+     "ChromnientUpdatedClientContext": [
+         {
+             "platforms": [
+@@ -13689,23 +13668,6 @@
              ]
          }
      ],

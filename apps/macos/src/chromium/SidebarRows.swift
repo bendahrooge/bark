@@ -174,6 +174,7 @@ struct ChromiumTabRow: View {
     }
 
     @ViewBuilder private var trailing: some View {
+        TabBadgeSlot(tab: tab, accent: model.theme.accent)
         if tab.audible == true || tab.muted == true {
             Button { model.send("mute", id: tab.id) } label: {
                 Image(systemName: tab.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -363,12 +364,18 @@ struct FavoriteTile: View {
                     .fill(Color.primary.opacity(hovered ? 0.11 : 0.07))
             }
             HStack(spacing: 8) {
-                Group {
-                    if !tab.isBlank, let icon = tab.faviconImage { Image(nsImage: icon).resizable().scaledToFit() }
-                    else { Image(systemName: "square.fill").foregroundStyle(.secondary) }
-                }.frame(width: 14, height: 14)
+                // Without a title, the badge sits under the icon, as on a
+                // calendar tile counting down to its next meeting.
+                VStack(spacing: 3) {
+                    Group {
+                        if !tab.isBlank, let icon = tab.faviconImage { Image(nsImage: icon).resizable().scaledToFit() }
+                        else { Image(systemName: "square.fill").foregroundStyle(.secondary) }
+                    }.frame(width: 14, height: 14)
+                    if !showsTitle { TabBadgeSlot(tab: tab, accent: model.theme.accent, small: true) }
+                }
                 if showsTitle {
                     Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    TabBadgeSlot(tab: tab, accent: model.theme.accent)
                 }
             }.padding(.horizontal, showsTitle ? 16 : 0)
         }.frame(height: 46)
@@ -422,6 +429,18 @@ struct MiddleClickCatcher: NSViewRepresentable {
     }
 }
 
+struct SidebarShortcutHint: View {
+    let keys: String
+
+    var body: some View {
+        Text(keys).font(.system(size: 10, weight: .semibold).monospacedDigit())
+            .foregroundStyle(.primary).fixedSize()
+            .padding(.horizontal, 3).padding(.vertical, 1)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 struct ChromiumAddressBar: View {
     @ObservedObject var model: ChromiumSidebarModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -458,6 +477,7 @@ struct ChromiumAddressBar: View {
             .accessibilityValue(model.sidebarAddress)
             .overlay(alignment: .trailing) {
                 HStack(spacing: 2) {
+                    if model.showShortcutHints { SidebarShortcutHint(keys: model.addressSummary.isEmpty ? "⌘T" : "⌘L") }
                     Button { model.setSiteControlsOpen(!model.siteControlsOpen) } label: {
                         Image(systemName: hasSecurityWarning ? "exclamationmark.triangle" : "slider.horizontal.3")
                             .font(.system(size: 12)).frame(width: 24, height: 28)
@@ -499,7 +519,7 @@ struct ChromiumSidebarHeader: View {
     @ObservedObject var model: ChromiumSidebarModel
     var body: some View {
         HStack(spacing: 2) {
-            control("sidebar.left", model.snapshot.sidebarCollapsed == true ? "Show sidebar" : "Hide sidebar") {
+            control("sidebar.left", "⌘S", model.snapshot.sidebarCollapsed == true ? "Show sidebar" : "Hide sidebar") {
                 model.send("toggleSidebar")
             }
             if model.isIncognito {
@@ -509,16 +529,21 @@ struct ChromiumSidebarHeader: View {
             // The native host reveals the whole row together. Changing its
             // contents on snapshot acknowledgement makes controls pop mid-slide.
             Spacer(minLength: 0)
-            control("chevron.left", "Back") { model.send("back") }.disabled(!model.snapshot.canGoBack)
-            control("chevron.right", "Forward") { model.send("forward") }.disabled(!model.snapshot.canGoForward)
+            control("chevron.left", "⌘[", "Back") { model.send("back") }.disabled(!model.snapshot.canGoBack)
+            control("chevron.right", "⌘]", "Forward") { model.send("forward") }.disabled(!model.snapshot.canGoForward)
             control(model.activeTabLoading ? "xmark" : "arrow.clockwise",
-                    model.activeTabLoading ? "Stop loading" : "Reload") {
+                    model.activeTabLoading ? nil : "⌘R", model.activeTabLoading ? "Stop loading" : "Reload") {
                 model.send(model.activeTabLoading ? "stop" : "reload")
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(.secondary)
     }
-    private func control(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 12, weight: .medium)).frame(width: 24, height: 28) }
+    private func control(_ symbol: String, _ shortcut: String?, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack {
+                if model.showShortcutHints, let shortcut { SidebarShortcutHint(keys: shortcut) }
+                else { Image(systemName: symbol).font(.system(size: 12, weight: .medium)) }
+            }.frame(width: 24, height: 28)
+        }
             .buttonStyle(SidebarButtonStyle()).help(label).accessibilityLabel(label)
     }
 }

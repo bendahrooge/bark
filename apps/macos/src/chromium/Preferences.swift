@@ -140,6 +140,7 @@ struct BarkPreferencesView: View {
                         }.frame(maxWidth: .infinity).padding(.vertical, 10)
                             .background(section == item ? Color.primary.opacity(0.07) : .clear,
                                         in: RoundedRectangle(cornerRadius: 9))
+                            .contentShape(RoundedRectangle(cornerRadius: 9))
                     }.buttonStyle(.plain)
                         .foregroundStyle(section == item ? Color.accentColor : .secondary)
                         .accessibilityAddTraits(section == item ? [.isSelected] : [])
