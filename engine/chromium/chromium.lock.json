@@ -2,8 +2,8 @@
   "schema": 1,
   "channel": "Stable",
   "reference_platform": "Mac",
-  "version": "159.0.8154.34",
-  "revision": "4deb883708d3d25100c5aac2148aafc95dae95ac",
+  "version": "159.0.8154.59",
+  "revision": "feb46ee808abee961e9321277b70b55697d3f8ad",
   "depot_tools_revision": "c4cdaeebba9b9ed92d041997317ffdbd042158ac",
   "upstream": "https://chromium.googlesource.com/chromium/src.git",
   "depot_tools": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
@@ -18,7 +18,7 @@
     },
     {
       "file": "0003-window-sidebar.patch",
-      "sha256": "7519a28e4cacb243dc8ecd6f733d14475b7c1b0bf409ebddf117a6cfe24c92dd"
+      "sha256": "e33456f21df38b3fcb3e75287259a6ac6fdbc0b656b0bcd8c5354a63c09ff24b"
     },
     {
       "file": "0004-spaces-sessions.patch",
@@ -26,7 +26,7 @@
     },
     {
       "file": "0005-tab-behavior.patch",
-      "sha256": "f806e34526a4641558c25b9a806151ec6bd9e37a0fb1c1b4ad281942bfc922b8"
+      "sha256": "47fb7b3e868e78828a908411fcd243bf9786d7b6cd61d3f49d09de77c4b0ef2f"
     },
     {
       "file": "0006-mac-lifecycle.patch",
@@ -43,6 +43,10 @@
     {
       "file": "0009-hide-chrome-settings.patch",
       "sha256": "274c609de73c26cff584cf0d8c910f1cbb2eacd8e102a59739a5666b6ee84cae"
+    },
+    {
+      "file": "0010-remove-chrome-popups.patch",
+      "sha256": "e6951c3fabfb4a566cb1fcae39bde4ae079be99c844023bc9e541c77ee451422"
     }
   ]
 }

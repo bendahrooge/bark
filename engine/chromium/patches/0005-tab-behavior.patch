@@ -32,7 +32,17 @@ diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_ac
  #include "chrome/browser/global_keyboard_shortcuts_mac.h"
  #include "chrome/browser/ui/browser_commands_mac.h"
  #endif
-@@ -1424,6 +1425,11 @@ void BrowserActions::InitializeChromeMenuActions() {
+@@ -1242,6 +1243,9 @@ void BrowserActions::InitializeChromeMenuActions() {
+                 CHECK(IncognitoModePrefs::IsIncognitoTypeAllowed(
+                     profile, IncognitoModePrefs::IncognitoModeType::kStandard));
+                 chrome::NewIncognitoWindow(profile);
++#if BUILDFLAG(IS_MAC)
++                bark::ShowNewWindowComposer();
++#endif
+               },
+               profile),
+           kActionNewIncognitoWindow, IDS_NEW_INCOGNITO_WINDOW,
+@@ -1424,6 +1428,11 @@ void BrowserActions::InitializeChromeMenuActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -44,6 +54,16 @@ diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_ac
                  const NewTabTypes new_tab_type =
                      context.GetProperty(chrome::kActionInvocationSourceKey) ==
                              chrome::ActionInvocationSource::kViewButton
+@@ -2422,6 +2431,9 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 chrome::NewWindow(bwi);
++#if BUILDFLAG(IS_MAC)
++                bark::ShowNewWindowComposer();
++#endif
+               },
+               bwi))
+           .SetActionId(kActionNewWindow)
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc

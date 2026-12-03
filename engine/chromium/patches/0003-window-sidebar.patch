@@ -700,14 +700,97 @@ diff --git a/components/remote_cocoa/app_shim/bridged_content_view.mm b/componen
 diff --git a/chrome/browser/ui/views/extensions/extension_popup.cc b/chrome/browser/ui/views/extensions/extension_popup.cc
 --- a/chrome/browser/ui/views/extensions/extension_popup.cc
 +++ b/chrome/browser/ui/views/extensions/extension_popup.cc
-@@ -261,7 +261,14 @@ ExtensionPopup::ExtensionPopup(
+@@ -40,7 +40,15 @@
+ #endif
+ 
+ #if BUILDFLAG(IS_MAC)
++#include <algorithm>
++
+ #include "base/message_loop/message_pump_apple.h"
++#include "cc/paint/paint_flags.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/gfx/geometry/rect_f.h"
+ #endif
+ 
+ constexpr gfx::Size ExtensionPopup::kMinSize;
+@@ -49,6 +57,45 @@ constexpr gfx::Size ExtensionPopup::kMaxSize;
+ // The most recently constructed popup; used for testing purposes.
+ ExtensionPopup* g_last_popup_for_testing = nullptr;
+ 
++#if BUILDFLAG(IS_MAC)
++namespace {
++// A one-point rim like the edge macOS draws around windows: light over dark
++// surfaces and dark over light ones, so the popup reads as its own window
++// against the browser behind it.
++class WindowEdgeBorder : public views::Border {
++ public:
++  explicit WindowEdgeBorder(float radius) : radius_(radius) {}
++
++  void Paint(const views::View& view, gfx::Canvas* canvas) override {
++    const ui::ColorProvider* colors = view.GetColorProvider();
++    if (!colors) {
++      return;
++    }
++    const bool dark =
++        color_utils::IsDark(colors->GetColor(ui::kColorDialogBackground));
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setStyle(cc::PaintFlags::kStroke_Style);
++    flags.setStrokeWidth(1);
++    flags.setColor(dark ? SkColorSetA(SK_ColorWHITE, 0x3D)
++                        : SkColorSetA(SK_ColorBLACK, 0x29));
++    gfx::RectF edge(view.GetLocalBounds());
++    edge.Inset(0.5f);
++    if (radius_ > 0) {
++      canvas->DrawRoundRect(edge, radius_ - 0.5f, flags);
++    } else {
++      canvas->DrawRect(edge, flags);
++    }
++  }
++  gfx::Insets GetInsets() const override { return gfx::Insets(1); }
++  gfx::Size GetMinimumSize() const override { return gfx::Size(2, 2); }
++
++ private:
++  const float radius_;
++};
++}  // namespace
++#endif
++
+ 
+ // static
+ ExtensionPopup* ExtensionPopup::last_popup_for_testing() {
+@@ -117,11 +164,19 @@ void ExtensionPopup::AddedToWidget() {
+   CHECK_EQ(radii.upper_left(), radii.upper_right());
+   CHECK_EQ(radii.lower_left(), radii.lower_right());
+ 
++#if BUILDFLAG(IS_MAC)
++  // Inset the page by the rim and round it to sit just inside the frame.
++  const float inner = std::max(0.f, radii.upper_left() - 1);
++  extension_view_->holder()->SetNativeViewCornerRadii(
++      gfx::RoundedCornersF(inner));
++  SetBorder(std::make_unique<WindowEdgeBorder>(radii.upper_left()));
++#else
+   const bool contents_has_rounded_corners =
+       extension_view_->holder()->SetNativeViewCornerRadii(radii);
+   SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(
+       contents_has_rounded_corners ? 0 : radii.upper_left(), 0,
+       contents_has_rounded_corners ? 0 : radii.lower_left(), 0)));
++#endif
+ }
+ 
+ views::View* ExtensionPopup::GetInitiallyFocusedView() {
+@@ -261,7 +316,15 @@ ExtensionPopup::ExtensionPopup(
      ShowPopupCallback callback)
      : BubbleDialogDelegateView(anchor,
                                 arrow,
 +#if BUILDFLAG(IS_MAC)
-+                               // Use the native window shadow and edge, as
-+                               // other Mac bubbles do; the drawn stroke is
-+                               // nearly invisible against dark windows.
++                               // Use the native window shadow, as other Mac
++                               // bubbles do. WindowEdgeBorder draws the rim;
++                               // the default stroke is nearly invisible
++                               // against dark windows.
 +                               views::BubbleBorder::DIALOG_SHADOW,
 +#else
                                 views::BubbleBorder::STANDARD_SHADOW,

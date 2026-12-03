@@ -108,6 +108,12 @@ try {
   assert.deepEqual(visible(state).notices, []);
   report.checks.push('Notice Accept, Cancel, link, and Dismiss call the real delegate; non-closeable notices stay until acted on');
 
+  state = await command('testChromiumToast', {windowId});
+  assert.equal(state.chromiumToastShowing, false, 'Chromium must not open its own toast');
+  assert.equal(visible(state).lastToast, 'Link copied');
+  assert.deepEqual(visible(state).chromiumSurfaces, []);
+  report.checks.push('A Chromium toast is shown as a Bark toast, with no Chromium bubble left open');
+
   await command('navigate', {windowId, text: 'chrome://settings/defaultBrowser'});
   await waitFor(state => active(visible(state))?.url === 'chrome://settings/defaultBrowser' && !active(visible(state)).loading, 'manual default-browser settings');
   report.checks.push('Clearing a banner leaves no layout gap, and manual default-browser settings remain accessible');

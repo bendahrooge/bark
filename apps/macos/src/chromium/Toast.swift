@@ -14,7 +14,12 @@ import BarkCore
         let destination = testCopyPasteboard ?? .general
         destination.clearContents()
         guard destination.setString(link, forType: .string) else { return }
-        let text = (markdown ? "Copied link as Markdown" : "URL copied") + (cleaned ? " · trackers removed" : "")
+        show((markdown ? "Copied link as Markdown" : "URL copied") + (cleaned ? " · trackers removed" : ""), over: window, tint: tint)
+    }
+
+    /// A brief confirmation in the page's top corner. Also stands in for Chromium's own toasts and download bubble.
+    func show(_ text: String, over window: NSWindow?, tint: Color = .accentColor) {
+        guard !text.isEmpty else { return }
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         guard let window, window.isVisible else { return }
@@ -114,4 +119,10 @@ private struct ToastView: View {
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { shown = true }
             }
     }
+}
+
+@_cdecl("BarkSwiftShowToast")
+@MainActor func barkSwiftShowToast(_ window: UnsafeMutableRawPointer?, _ text: UnsafePointer<CChar>) {
+    guard let window else { return }
+    ToastPresenter.shared.show(String(cString: text), over: Unmanaged<NSWindow>.fromOpaque(window).takeUnretainedValue())
 }

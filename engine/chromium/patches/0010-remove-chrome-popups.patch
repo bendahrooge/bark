@@ -1,0 +1,208 @@
+diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
+--- a/chrome/app/chrome_main_delegate.cc
++++ b/chrome/app/chrome_main_delegate.cc
+@@ -127,6 +127,8 @@
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+ #if BUILDFLAG(IS_MAC)
++#include <CoreFoundation/CoreFoundation.h>
++
+ #include "base/apple/foundation_util.h"
+ #include "chrome/app/chrome_main_mac.h"
+ #include "chrome/browser/mac/code_sign_clone_manager.h"
+@@ -1228,6 +1230,18 @@ void ChromeMainDelegate::SetupTracing() {
+ std::optional<int> ChromeMainDelegate::BasicStartupComplete() {
+   crash_reporter::InitializeCrashKeys();
+ 
++#if BUILDFLAG(IS_MAC)
++  // Release apps turn on Bark's Swift interface in Info.plist rather than
++  // with --bark-swift-ui. Chromium code that asks only for the switch, such
++  // as the checks that silence Chromium's own promos and popups, must see
++  // the same answer in both.
++  if (CFBundleGetValueForInfoDictionaryKey(CFBundleGetMainBundle(),
++                                           CFSTR("BarkEnableSwiftUI")) ==
++      kCFBooleanTrue) {
++    base::CommandLine::ForCurrentProcess()->AppendSwitch("bark-swift-ui");
++  }
++#endif
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   ash::BootTimesRecorder::Get()->SaveChromeMainStats();
+ #endif
+diff --git a/chrome/browser/translate/chrome_translate_client.cc b/chrome/browser/translate/chrome_translate_client.cc
+--- a/chrome/browser/translate/chrome_translate_client.cc
++++ b/chrome/browser/translate/chrome_translate_client.cc
+@@ -405,6 +405,15 @@ bool ChromeTranslateClient::ShowTranslateUI(
+       translate_manager_->ShouldSuppressBubbleUI(target_language)) {
+     return false;
+   }
++#if BUILDFLAG(IS_MAC)
++  // Bark: no unprompted offer to translate. Translating from the page's
++  // context menu still opens the bubble.
++  if (step == translate::TRANSLATE_STEP_BEFORE_TRANSLATE &&
++      !triggered_from_menu &&
++      base::CommandLine::ForCurrentProcess()->HasSwitch("bark-swift-ui")) {
++    return false;
++  }
++#endif
+ 
+   ShowTranslateBubbleResult result = ShowBubble(
+       step, source_language, target_language, error_type, triggered_from_menu);
+diff --git a/chrome/browser/ui/performance_controls/performance_intervention_button_controller.cc b/chrome/browser/ui/performance_controls/performance_intervention_button_controller.cc
+--- a/chrome/browser/ui/performance_controls/performance_intervention_button_controller.cc
++++ b/chrome/browser/ui/performance_controls/performance_intervention_button_controller.cc
+@@ -8,11 +8,13 @@
+ #include <cmath>
+ 
+ #include "base/check.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+ #include "base/time/time.h"
+ #include "base/values.h"
++#include "build/build_config.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/feature_engagement/non_iph_promo.h"
+ #include "chrome/browser/feature_engagement/tracker_factory.h"
+@@ -282,6 +284,13 @@ void PerformanceInterventionButtonController::HideToolbarButton(
+ void PerformanceInterventionButtonController::MaybeShowUi(
+     PerformanceDetectionManager::ResourceType type,
+     const PerformanceDetectionManager::ActionableTabsResult& result) {
++#if BUILDFLAG(IS_MAC)
++  // Bark: the "this tab is slowing things down" button and bubble belong to
++  // the hidden toolbar.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch("bark-swift-ui")) {
++    return;
++  }
++#endif
+   PrefService* const pref_service = g_browser_process->local_state();
+   CHECK(pref_service);
+   // Only trigger performance detection UI for the active window and if we are
+diff --git a/chrome/browser/ui/toasts/BUILD.gn b/chrome/browser/ui/toasts/BUILD.gn
+--- a/chrome/browser/ui/toasts/BUILD.gn
++++ b/chrome/browser/ui/toasts/BUILD.gn
+@@ -86,7 +86,10 @@ source_set("impl") {
+   ]
+ 
+   if (is_mac) {
+-    deps += [ "//chrome/browser/ui:fullscreen_util_mac" ]
++    deps += [
++      "//bark:browser_hooks",
++      "//chrome/browser/ui:fullscreen_util_mac",
++    ]
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/toasts/toast_controller.cc b/chrome/browser/ui/toasts/toast_controller.cc
+--- a/chrome/browser/ui/toasts/toast_controller.cc
++++ b/chrome/browser/ui/toasts/toast_controller.cc
+@@ -4,6 +4,11 @@
+ 
+ #include "chrome/browser/ui/toasts/toast_controller.h"
+ 
++#include "build/build_config.h"
++#if BUILDFLAG(IS_MAC)
++#include "bark/browser_hooks.h"
++#endif
++
+ #include <memory>
+ #include <optional>
+ #include <string>
+@@ -303,6 +308,21 @@ void ToastController::ShowToast(ToastParams params) {
+   CHECK(current_toast_spec->body_string_id() != 0 ||
+         params.body_string_override.has_value());
+ 
++#if BUILDFLAG(IS_MAC)
++  // Bark confirms with its own toast. Chromium's action buttons and menus
++  // lead to surfaces Bark doesn't show, so only the message carries over.
++  if (browser_window_interface_ &&
++      bark::ShowToast(
++          browser_window_interface_,
++          params.body_string_override.has_value()
++              ? params.body_string_override.value()
++              : FormatString(current_toast_spec->body_string_id(),
++                             params.body_string_replacement_params,
++                             params.body_string_cardinality_param))) {
++    return;
++  }
++#endif
++
+   currently_showing_toast_id_ = params.toast_id;
+   currently_showing_toast_close_callback_ =
+       std::move(params.toast_close_callback);
+diff --git a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
+--- a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
++++ b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
+@@ -11,6 +11,7 @@ DEFINE_USER_DATA(DownloadToolbarUIController);
+ #include <optional>
+ #include <string>
+ 
++#include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+ #include "base/memory/raw_ptr.h"
+@@ -286,6 +287,13 @@ void DownloadToolbarUIController::OpenSecuritySubpage(
+ // we do not show the partial view. If the partial view is already showing,
+ // there is nothing to do here, the controller should update the partial view.
+ void DownloadToolbarUIController::ShowDetails() {
++#if BUILDFLAG(IS_MAC)
++  // Bark: the sidebar shows download progress and announces a finished
++  // download itself. This bubble would hang from the hidden toolbar.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch("bark-swift-ui")) {
++    return;
++  }
++#endif
+   if (bubble_delegate_ || pending_bubble_) {
+     return;
+   }
+@@ -503,6 +511,12 @@ void DownloadToolbarUIController::ShowPendingDownloadStartedAnimation() {
+   }
+   CHECK(show_download_started_animation_);
+   has_pending_download_started_animation_ = false;
++#if BUILDFLAG(IS_MAC)
++  // Bark: the animation flies to the hidden toolbar's download button.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch("bark-swift-ui")) {
++    return;
++  }
++#endif
+   if (!gfx::Animation::ShouldRenderRichAnimation()) {
+     return;
+   }
+diff --git a/chrome/browser/upgrade_detector/upgrade_detector_impl.cc b/chrome/browser/upgrade_detector/upgrade_detector_impl.cc
+--- a/chrome/browser/upgrade_detector/upgrade_detector_impl.cc
++++ b/chrome/browser/upgrade_detector/upgrade_detector_impl.cc
+@@ -227,6 +227,15 @@ void UpgradeDetectorImpl::StartOutdatedBuildDetector() {
+   if (!base::FeatureList::IsEnabled(kOutdatedBuildDetector))
+     return;
+ 
++#if BUILDFLAG(IS_MAC)
++  // Bark: updates come from Bark's own updater, which says when one is
++  // ready. Chromium's "out of date" bubble would send people to reinstall.
++  if (!simulating_outdated_ &&
++      base::CommandLine::ForCurrentProcess()->HasSwitch("bark-swift-ui")) {
++    return;
++  }
++#endif
++
+   // Don't detect outdated builds for obsolete operating systems when new builds
+   // are no longer available.
+   if (ObsoleteSystem::IsObsoleteNowOrSoon() &&
+diff --git a/chrome/browser/user_education/user_education_service_factory.cc b/chrome/browser/user_education/user_education_service_factory.cc
+--- a/chrome/browser/user_education/user_education_service_factory.cc
++++ b/chrome/browser/user_education/user_education_service_factory.cc
+@@ -138,6 +138,14 @@ bool UserEducationServiceFactory::ProfileAllowsUserEducation(Profile* profile) {
+     return false;
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Bark: Chromium's feature tips, tutorials and "New" badges describe and
++  // point at a toolbar and tab strip that Bark replaces.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch("bark-swift-ui")) {
++    return false;
++  }
++#endif
++
+   // If `--no-first-run` is enabled and we have not put IPH into test mode, User
+   // Education is not eligible. (No FRE implies no startup bubbles, which
+   // precludes any IPH that might show, as it may be used for performance

@@ -1,6 +1,8 @@
 #ifndef BARK_BROWSER_HOOKS_H_
 #define BARK_BROWSER_HOOKS_H_
 
+#include <string>
+
 class GURL;
 class BrowserWindowInterface;
 struct NavigateParams;
@@ -71,6 +73,17 @@ inline ExternalLinkHook& ExternalLink() {
 }
 inline bool OpenExternalLink(const GURL& url) {
   return ExternalLink() && ExternalLink()(url);
+}
+
+// Shows one of Chromium's transient confirmations ("Image copied") as a Bark
+// toast. False keeps Chromium's own toast, as in windows without Bark's UI.
+using ToastHook = bool (*)(BrowserWindowInterface*, const std::u16string&);
+inline ToastHook& ToastPresenter() {
+  static ToastHook hook = nullptr;
+  return hook;
+}
+inline bool ShowToast(BrowserWindowInterface* browser, const std::u16string& text) {
+  return ToastPresenter() && ToastPresenter()(browser, text);
 }
 
 // Chromium has selected the tabbed window that will receive an external URL.

@@ -203,14 +203,14 @@ struct ChromiumTabRow: View {
     }
 
     private var row: some View {
-        HStack(spacing: compact ? 4 : 9) {
+        HStack(spacing: 9) {
             leading
             titleView
             HStack(spacing: 2) {
                 trailing
                 if tab.loading { TabLoadingDot() }
             }
-        }.padding(.leading, compact ? 6 : 11).padding(.trailing, compact ? 3 : 6).frame(height: 36)
+        }.padding(.leading, 11).padding(.trailing, compact ? 3 : 6).frame(height: 36)
             .background {
                 if tab.active {
                     SidebarSelectionBackground(tint: model.theme.accent)

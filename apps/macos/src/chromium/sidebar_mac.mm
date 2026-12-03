@@ -17,6 +17,7 @@
 #include <tuple>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -102,6 +103,8 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/thumbnails/thumbnail_image.h"
 #include "chrome/browser/ui/thumbnails/thumbnail_tab_helper.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -223,6 +226,7 @@ void BarkSwiftPopupEditAddress(void*, const char*, bool when_key);
 bool BarkSwiftPopupAddressVisible(void*);
 void BarkSwiftPopupCopyURL(void*, const char*);
 void BarkSwiftUseCopyPasteboardForTesting(const char*);
+void BarkSwiftShowToast(void* window, const char* text);
 void* BarkSwiftPopupCover(void*, void*);
 void BarkSwiftPopupRemoveCover(void*);
 void BarkSwiftPopupDetach(void*);
@@ -580,6 +584,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     NewContentsPeek() = &PeekNewContents;
     ExternalLink() = &OpenExternalLink;
     ExternalTabDestination() = &DismissAddressForExternalTab;
+    ToastPresenter() = &ShowBarkToast;
     InstallExtensionsMenu();
     if (!IsPrivate()) {
       SetSpaceProfileMover(&MoveFromSettings);
@@ -909,7 +914,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
         const bool folder = meta.Remove("folder");
         const bool home = meta.Remove("pinPage");
         const bool visited = meta.Remove("visitedPage");
-        return url || folder || home || visited;
+        const bool order = meta.Remove("pinOrder");
+        return url || folder || home || visited || order;
       });
     } else {
       RememberPinnedPage(contents, true);
@@ -933,9 +939,47 @@ class SidebarMac::Impl : public TabStripModelObserver,
   void OnDownloadUpdated(content::DownloadManager*, download::DownloadItem* item) override {
     QueueDownloadSnapshot();
     // Hide the "finished" state again once it is no longer recent.
-    if (item->GetState() == download::DownloadItem::COMPLETE)
+    if (item->GetState() == download::DownloadItem::COMPLETE) {
       download_expiry_.Start(FROM_HERE, kRecentDownload + base::Seconds(1),
                              base::BindOnce(&Impl::QueueSnapshot, weak_factory_.GetWeakPtr()));
+      AnnounceDownload(item);
+    }
+  }
+
+  // Stands in for Chromium's download bubble: one toast per finished download,
+  // over whichever window is in front. Every window of a profile observes the
+  // same downloads, and a finished item can update again when it is opened.
+  void AnnounceDownload(download::DownloadItem* item) {
+    static base::NoDestructor<std::set<std::string>> announced;
+    if (item->IsTransient() || base::Time::Now() - item->GetEndTime() > base::Seconds(10) ||
+        !announced->insert(item->GetGuid()).second) return;
+    auto* front = GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
+    if (!front || front->GetProfile()->GetOriginalProfile() != view_->GetProfile()->GetOriginalProfile())
+      front = view_->browser();
+    ShowBarkToast(front, u"Downloaded " + item->GetFileNameToReportUser().LossyDisplayName());
+  }
+
+  // Chromium's own confirmations ("Image copied") and Bark's download notice.
+  static bool ShowBarkToast(BrowserWindowInterface* browser, const std::u16string& text) {
+    if (!IsSwiftUIEnabled() || !browser || !browser->GetWindow()) return false;
+    NSWindow* window = browser->GetWindow()->GetNativeWindow().GetNativeNSWindow();
+    if (!window) return false;
+    LastToastForTesting() = base::UTF16ToUTF8(text);
+    BarkSwiftShowToast((__bridge void*)window, LastToastForTesting().c_str());
+    return true;
+  }
+  static std::string& LastToastForTesting() {
+    static base::NoDestructor<std::string> text;
+    return *text;
+  }
+
+  // Names of the Chromium bubbles and dialogs currently open over a window.
+  static base::ListValue OpenChromiumSurfaces(BrowserView* view) {
+    base::ListValue names;
+    if (!view->GetWidget()) return names;
+    for (views::Widget* widget : views::Widget::GetAllOwnedWidgets(view->GetWidget()->GetNativeView()))
+      if (widget->IsVisible()) names.Append(widget->GetName());
+    return names;
   }
   void OnDownloadRemoved(content::DownloadManager*, download::DownloadItem*) override { QueueDownloadSnapshot(); }
 
@@ -1469,6 +1513,12 @@ class SidebarMac::Impl : public TabStripModelObserver,
           result.Set("defaultPromptShown", manager->MaybeShowPrompt());
           result.Set("defaultPromptSurfaceCreated", manager->GetPromptSurfaceManager() != nullptr);
         }
+        else if (*action == "testChromiumToast") {
+          LastToastForTesting().clear();
+          auto* toasts = ToastController::From(host->view_->browser());
+          result.Set("chromiumToastAccepted", toasts && toasts->MaybeShowToast(ToastParams(ToastId::kLinkCopied)));
+          result.Set("chromiumToastShowing", toasts && toasts->IsShowingToast());
+        }
         else if (*action == "testNotificationBanner") {
           if (auto* contents = host->tabs_->GetActiveWebContents()) {
             auto* manager = infobars::ContentInfoBarManager::FromWebContents(contents);
@@ -1659,6 +1709,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
       }
       state.Set("windowId", host->view_->browser()->GetSessionID().id());
       state.Set("lastNoticeAction", host->test_notice_action_);
+      state.Set("lastToast", LastToastForTesting());
+      state.Set("chromiumSurfaces", OpenChromiumSurfaces(host->view_));
       state.Set("windowGroup", host->group_->id);
       state.Set("visible", host->view_->browser()->GetWindow()->IsVisible());
       state.Set("addressPanelVisible", BarkSwiftSidebarAddressVisible(host->swift_));
@@ -4472,13 +4524,19 @@ class SidebarMac::Impl : public TabStripModelObserver,
 
   base::DictValue MakeSnapshot() {
     AdoptTabs();
-    base::ListValue tab_list;
-    base::ListValue favorites;
+    RankPins();
+    // Pins and Favorites, from this window and the profile's others, in
+    // their shared order; then this window's other tabs.
+    using RankedTab = std::pair<double, base::DictValue>;
+    std::vector<RankedTab> pin_rows, favorite_rows;
+    base::ListValue unpinned;
     for (int i = 0; i < tabs_->count(); ++i) {
       auto* contents = tabs_->GetWebContentsAt(i);
-      if (IsFavorite(contents)) favorites.Append(TabValue(i, tabs_->active_index() == i));
+      const double order = PinOrder(contents);
+      if (IsFavorite(contents)) favorite_rows.emplace_back(order, TabValue(i, tabs_->active_index() == i));
       if (!IsPrivate() && GetTabSpace(contents) != active_space_) continue;
-      tab_list.Append(TabValue(i, tabs_->active_index() == i));
+      if (tabs_->IsTabPinned(i)) pin_rows.emplace_back(order, TabValue(i, tabs_->active_index() == i));
+      else unpinned.Append(TabValue(i, tabs_->active_index() == i));
     }
     for (auto* host : SiblingWindows()) {
       for (int i = 0; i < host->tabs_->count() && host->tabs_->IsTabPinned(i); ++i) {
@@ -4487,9 +4545,17 @@ class SidebarMac::Impl : public TabStripModelObserver,
         if (!favorite && GetTabSpace(contents) != active_space_) continue;
         auto tab = host->TabValue(i, false);
         tab.Set("elsewhere", host->view_->browser()->GetSessionID().id());
-        (favorite ? favorites : tab_list).Append(std::move(tab));
+        (favorite ? favorite_rows : pin_rows).emplace_back(PinOrder(contents), std::move(tab));
       }
     }
+    base::ListValue tab_list;
+    base::ListValue favorites;
+    for (auto* rows : {&pin_rows, &favorite_rows}) {
+      std::stable_sort(rows->begin(), rows->end(),
+                       [](const RankedTab& a, const RankedTab& b) { return a.first < b.first; });
+      for (auto& row : *rows) (rows == &pin_rows ? tab_list : favorites).Append(std::move(row.second));
+    }
+    for (auto& tab : unpinned) tab_list.Append(std::move(tab));
     auto* profile = view_->GetProfile();
     const bool incognito = profile->IsOffTheRecord();
     base::ListValue spaces;
@@ -4659,6 +4725,52 @@ class SidebarMac::Impl : public TabStripModelObserver,
     else NavigateTo(GURL("about:blank"), true);
   }
 
+  // MARK: Shared pin order
+
+  // A profile's windows list the same pins and Favorites, though each live
+  // tab is in one window's tab strip. "pinOrder" ranks them across those
+  // windows, so every window lists them alike and a pin keeps its place when
+  // it moves to another window.
+  static double PinOrder(content::WebContents* contents) {
+    const auto order = ReadTabMeta(contents).FindDouble("pinOrder");
+    return order && *order > 0 ? *order : std::numeric_limits<double>::max();
+  }
+  void SetPinOrder(content::WebContents* contents, double order) {
+    EditTabMeta(contents, [order](base::DictValue& meta) {
+      if (meta.FindDouble("pinOrder") == order) return false;
+      meta.Set("pinOrder", order);
+      return true;
+    });
+  }
+  // Ranks every pin of this profile's windows 1...n. New pins go last, and
+  // one window's pins follow its tab strip.
+  void RankPins() {
+    if (IsPrivate() || !tabs_) return;
+    struct Pin { Impl* host; content::WebContents* contents; double order; };
+    std::vector<Impl*> windows = SiblingWindows();
+    windows.insert(windows.begin(), this);
+    std::vector<Pin> pins;
+    double last = 0;
+    for (auto* host : windows) {
+      for (int i = 0; i < host->tabs_->count() && host->tabs_->IsTabPinned(i); ++i) {
+        auto* contents = host->tabs_->GetWebContentsAt(i);
+        const double order = PinOrder(contents);
+        if (order != std::numeric_limits<double>::max()) last = std::max(last, order);
+        pins.push_back({host, contents, order});
+      }
+    }
+    for (auto& pin : pins) if (pin.order == std::numeric_limits<double>::max()) pin.order = ++last;
+    for (auto* host : windows) {
+      std::vector<double> orders;
+      for (const auto& pin : pins) if (pin.host == host) orders.push_back(pin.order);
+      std::sort(orders.begin(), orders.end());
+      size_t next = 0;
+      for (auto& pin : pins) if (pin.host == host) pin.order = orders[next++];
+    }
+    std::stable_sort(pins.begin(), pins.end(), [](const Pin& a, const Pin& b) { return a.order < b.order; });
+    for (size_t i = 0; i < pins.size(); ++i) pins[i].host->SetPinOrder(pins[i].contents, i + 1.0);
+  }
+
   // Other Bark windows of this profile, which can hold this space's pins
   // and Favorites. One live tab can be in only one window.
   std::vector<Impl*> SiblingWindows() const {
@@ -4696,6 +4808,14 @@ class SidebarMac::Impl : public TabStripModelObserver,
     index = tabs_->GetIndexOfWebContents(contents);
     if (index == TabStripModel::kNoTab) return;
     if (!tabs_->IsTabPinned(index)) index = tabs_->SetTabPinned(index, true);
+    // The moved tab arrives after this window's pins; put it back in its
+    // place in the shared order.
+    const double order = PinOrder(contents);
+    for (int i = 0; i < index; ++i) {
+      if (PinOrder(tabs_->GetWebContentsAt(i)) <= order) continue;
+      tabs_->MoveWebContentsAt(index, i, false);
+      break;
+    }
     AdoptTabs();
     // Rewrite the saved window membership, as for a tab moved to a new window.
     PersistTab(contents);
@@ -4798,6 +4918,30 @@ class SidebarMac::Impl : public TabStripModelObserver,
     if (tabs_->IsTabPinned(from) != pinned) from = tabs_->SetTabPinned(from, pinned);
     int before = FindTab(before_id);
     if (before == from || (tabs_->ContainsIndex(before) && !InZone(before, zone))) before = -1;
+    if (pinned && !IsPrivate()) {
+      // Dropped before a pin that is open in another window: take the rank
+      // just ahead of it, and the matching place among this window's pins.
+      // Dropped at the end: go after the other windows' pins too.
+      double order = std::numeric_limits<double>::max();
+      if (before < 0) {
+        for (auto* host : SiblingWindows()) {
+          const int other = host->FindTab(before_id);
+          if (host->tabs_->ContainsIndex(other) && host->tabs_->IsTabPinned(other) &&
+              (zone == TabZone::kFavorites ? host->IsFavorite(host->tabs_->GetWebContentsAt(other))
+                                           : GetTabSpace(host->tabs_->GetWebContentsAt(other)) == active_space_))
+            order = PinOrder(host->tabs_->GetWebContentsAt(other));
+        }
+        if (order != std::numeric_limits<double>::max()) {
+          for (int i = 0; i < tabs_->count() && tabs_->IsTabPinned(i); ++i) {
+            if (i == from || !InZone(i, zone) || PinOrder(tabs_->GetWebContentsAt(i)) < order) continue;
+            before = i;
+            break;
+          }
+          SetPinOrder(contents, order - 0.5);
+        }
+      }
+      if (before < 0 && order == std::numeric_limits<double>::max()) SetPinOrder(contents, 1e12);
+    }
     int to = -1;
     if (tabs_->ContainsIndex(before)) {
       // MoveWebContentsAt takes the final index, after `from` is removed.
