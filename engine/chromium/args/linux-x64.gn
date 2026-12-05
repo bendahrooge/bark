@@ -9,3 +9,10 @@ symbol_level = 1
 blink_symbol_level = 0
 v8_symbol_level = 0
 use_remoteexec = false
+# H.264/AAC/MP3 decoding. Without these, YouTube live streams and other
+# H.264-only media fail with "Your browser can't play this video".
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+# Widevine DRM (Netflix, Spotify, etc.). The CDM is fetched at runtime by the
+# component updater, not bundled.
+enable_widevine = true
