@@ -175,6 +175,12 @@ try {
   assert.ok(listed(windowById(state, pinnedDestination.windowId), 'keep-pin').active);
   assert.equal(requests.get('/keep-pin'), pinLoads, 'Moving the pin must not reload it');
   assert.ok(sameOrder(state), 'Moving a pin to another window keeps the pin order in both');
+  // Only a page the other window is showing is dimmed.
+  assert.equal(listed(windowById(state, source), 'keep-pin').elsewhereViewed, true,
+    'The pin the other window shows is dimmed');
+  assert.equal(listed(windowById(state, pinnedDestination.windowId), 'keep-favorite', 'favorites').elsewhereViewed,
+    !!tabIn(windowById(state, source), 'keep-favorite')?.active, 'A Favorite is dimmed only while its window shows it');
+  report.checks.push('Pins and Favorites in another window are dimmed only while that window shows them');
   await command('claimTab', {windowId: source, id: keepPin, metadata: {window: String(pinnedDestination.windowId)}});
   state = await waitFor(state => owner(state, 'keep-pin')?.windowId === source &&
     !listed(windowById(state, source), 'keep-pin')?.elsewhere, 'pin returned to source');

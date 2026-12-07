@@ -4,6 +4,9 @@ import SwiftUI
 /// Clip the outgoing rows to their shrinking space while the rows below move up.
 struct SidebarFoldingRows<Content: View>: View {
     let expanded: Bool
+    /// Clipping hides the fold's slide, but also rows offset into a
+    /// neighbouring slot while a tab is dragged, so it is off during a drag.
+    var clips = true
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -11,7 +14,13 @@ struct SidebarFoldingRows<Content: View>: View {
             if expanded {
                 content().transition(.offset(y: -5).combined(with: .opacity))
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).clipped()
+        }.frame(maxWidth: .infinity, alignment: .leading).clipped(clips)
+    }
+}
+
+private extension View {
+    @ViewBuilder func clipped(_ enabled: Bool) -> some View {
+        if enabled { clipped() } else { self }
     }
 }
 

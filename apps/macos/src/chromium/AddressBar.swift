@@ -53,6 +53,7 @@ import BarkCore
     }
 
     func close(returnFocus: Bool = true) {
+        stopWatchingInputWindow()
         guard let panel, panel.isVisible else { return }
         model.cancelAddressEditing()
         model.send("suggest", text: "")  // Stops any running history query.
@@ -64,6 +65,7 @@ import BarkCore
     }
 
     func tearDown() {
+        stopWatchingInputWindow()
         if let parent { NotificationCenter.default.removeObserver(self, name: nil, object: parent) }
         if let panel { parent?.removeChildWindow(panel); panel.orderOut(nil); panel.delegate = nil }
         suggestionsObserver = nil
@@ -277,7 +279,56 @@ import BarkCore
             }
             return
         }
+        // The emoji picker and dictation host their UI in a window of this
+        // app, which takes key status while the user picks or speaks. Their
+        // input still lands in the field, so the bar stays open for them.
+        if !clicked, NSApp.isActive {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let panel = self.panel, panel.isVisible else { return }
+                if let key = NSApp.keyWindow, key === panel || self.isSystemInputWindow(key) {
+                    self.watchInputWindow()
+                    return
+                }
+                self.close(returnFocus: false)
+            }
+            return
+        }
         close(returnFocus: false)
+    }
+
+    private var inputWindowObservers: [NSObjectProtocol] = []
+
+    /// A window AppKit shows for text input (emoji & symbols, dictation, input
+    /// method candidates), as opposed to a browser window, menu or bubble.
+    private func isSystemInputWindow(_ window: NSWindow) -> Bool {
+        if window === parent || window is AddressBarPanel { return false }
+        let name = NSStringFromClass(type(of: window))
+        if name.contains("NativeWidget") || name.contains("Browser") { return false }  // Chromium windows.
+        if window.styleMask.contains(.titled) { return false }
+        return true
+    }
+
+    /// While an input window is key, closes the bar once focus moves on to
+    /// anything other than the bar or another input window.
+    private func watchInputWindow() {
+        guard inputWindowObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        let check: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, panel.isVisible else { self?.stopWatchingInputWindow(); return }
+                if let key = NSApp.keyWindow, key === panel || self.isSystemInputWindow(key) { return }
+                self.close(returnFocus: false)
+            }
+        }
+        inputWindowObservers = [
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main, using: check),
+            center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main, using: check),
+        ]
+    }
+
+    private func stopWatchingInputWindow() {
+        for observer in inputWindowObservers { NotificationCenter.default.removeObserver(observer) }
+        inputWindowObservers = []
     }
 
     func controlTextDidChange(_ notification: Notification) {

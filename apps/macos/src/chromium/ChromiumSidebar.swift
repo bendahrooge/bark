@@ -416,7 +416,7 @@ struct ChromiumSidebar: View {
                 LazyVStack(spacing: 0) {
                     ForEach(entries) { entry in
                         let expanded = showAllPins || entry.tabs.contains(where: \.visibleWhenCollapsed)
-                        SidebarFoldingRows(expanded: expanded) {
+                        SidebarFoldingRows(expanded: expanded, clips: !interactive || tabDrag == nil) {
                             if let folder = entry.folder {
                                 SidebarFolderHeader(model: model, folder: folder, count: entry.count, renameTarget: $folderToRename)
                                     .padding(.leading, CGFloat(entry.depth) * 14)
@@ -492,7 +492,7 @@ struct ChromiumSidebar: View {
         return LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
             ForEach(favorites) { tab in
                 reorderSlot(tab.id) {
-                    FavoriteTile(model: model, tab: tab, showsTitle: favorites.count == 1)
+                    FavoriteTile(model: model, tab: tab, showsTitle: favorites.count == 1).equatable()
                         .overlay(alignment: .topLeading) {
                             if let keys = model.shortcutHint(for: tab) { SidebarShortcutHint(keys: keys).padding(3) }
                         }
@@ -507,7 +507,7 @@ struct ChromiumSidebar: View {
     private func previewFavoritesGrid(_ tabs: [ChromiumTab]) -> some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: min(tabs.count, 4))
         return LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
-            ForEach(tabs) { tab in FavoriteTile(model: model, tab: tab, showsTitle: tabs.count == 1) }
+            ForEach(tabs) { tab in FavoriteTile(model: model, tab: tab, showsTitle: tabs.count == 1).equatable() }
         }.allowsHitTesting(false)
     }
 
@@ -575,7 +575,7 @@ struct ChromiumSidebar: View {
 
     @ViewBuilder private func tabRow(_ tab: ChromiumTab, interactive: Bool, compact: Bool) -> some View {
         // One structure for both, so a row survives its page becoming active.
-        ChromiumTabRow(model: model, tab: tab, compact: compact)
+        ChromiumTabRow(model: model, tab: tab, compact: compact).equatable()
             .overlay {
                 if interactive && !tab.isElsewhere {
                     MiddleClickCatcher {

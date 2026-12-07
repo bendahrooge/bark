@@ -47,8 +47,27 @@ enum AddressDisposition {
     case currentTab, newTab
 }
 
+/// What a tab row's context menu offers. Rows compare it with their tab, so a
+/// loading page redraws its own row, not every row on each sidebar refresh.
+struct TabRowMenu: Equatable {
+    struct Choice: Equatable, Identifiable {
+        let id: String
+        let label: String
+    }
+    var incognito = false
+    var folders: [Choice] = []
+    var spaces: [Choice] = []
+    var hasOtherTabs = false
+    var hasTabsBelow = false
+}
+
 @MainActor final class ChromiumSidebarModel: ObservableObject {
-    @Published private(set) var snapshot = ChromiumSnapshot(tabs: [], spaces: [], profile: "", canGoBack: false, canGoForward: false)
+    @Published private(set) var snapshot = ChromiumSnapshot(tabs: [], spaces: [], profile: "", canGoBack: false, canGoForward: false) {
+        didSet { rowMenuCache = nil }
+    }
+    /// Built once per snapshot: the menu shared by every row, and where each
+    /// row sits among the unpinned tabs.
+    private var rowMenuCache: (shared: TabRowMenu, positions: [Int: (index: Int, pinned: Bool)], unpinned: Int, lastUnpinned: Int)?
     @Published var showShortcutHints = false
     @Published var address = ""
     @Published var archivePresented = false
@@ -558,6 +577,33 @@ enum AddressDisposition {
     /// A space's dot: its own color.
     func tint(for space: ChromiumSpace) -> Color { space.active ? theme.accent : space.themeValue.accent }
     var folders: [ChromiumFolder] { isIncognito ? [] : activeSpace?.folders ?? [] }
+
+    func rowMenu(for tab: ChromiumTab) -> TabRowMenu {
+        let cache = rowMenuCache ?? {
+            let folders = self.folders
+            let shared = TabRowMenu(
+                incognito: isIncognito,
+                folders: folders.map { .init(id: $0.id, label: ChromiumFolderTree.path($0, in: folders)) },
+                spaces: moveTargets.map { space in
+                    let emoji = self.emoji(for: space)
+                    return .init(id: space.id, label: (emoji.isEmpty ? "" : emoji + " ") + space.displayName)
+                })
+            var positions: [Int: (index: Int, pinned: Bool)] = [:], unpinned = 0, lastUnpinned = -1
+            for (index, row) in snapshot.sidebarTabs.enumerated() {
+                if positions[row.id] == nil { positions[row.id] = (index, row.pinned) }
+                if !row.pinned { unpinned += 1; lastUnpinned = index }
+            }
+            let built = (shared: shared, positions: positions, unpinned: unpinned, lastUnpinned: lastUnpinned)
+            rowMenuCache = built
+            return built
+        }()
+        var menu = cache.shared
+        let position = cache.positions[tab.id]
+        let listedUnpinned = position.map { !$0.pinned } ?? false
+        menu.hasOtherTabs = cache.unpinned - (listedUnpinned ? 1 : 0) > 0
+        menu.hasTabsBelow = position.map { cache.lastUnpinned > $0.index } ?? false
+        return menu
+    }
 
     private var queuedSpaceSelection: (id: String, velocity: CGFloat?)?
 

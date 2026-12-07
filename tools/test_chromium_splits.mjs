@@ -193,6 +193,20 @@ try {
   await waitFor(state => layoutMatches(state, 'top', 'c'), 'restored stacked split');
   assert.ok(tab(ui.latest, 'b') && !tab(ui.latest, 'b').split, 'The previous partner remains a separate tab');
   report.checks.push('A stacked split and its top/bottom order survive a normal browser restart');
+
+  await browser.send('Target.createTarget', {url: base + '/d'});
+  await waitFor(state => tab(state, 'd')?.title === 'Split test' && !tab(state, 'd').loading, 'load d');
+  await action('pin', 'd');
+  await waitFor(state => tab(state, 'd')?.pinned, 'pinned d');
+  await action('select', 'a');
+  await action('splitTab', 'd', 'right');
+  const pinnedSplit = await waitFor(state => {
+    const copies = visible(state)?.tabs.filter(tab => tab.url === base + '/d') ?? [];
+    const pin = copies.find(tab => tab.pinned), copy = copies.find(tab => !tab.pinned);
+    return copies.length === 2 && pin && !pin.split && copy?.split && copy.split === tab(state, 'a')?.split;
+  }, 'pinned tab splits as an unpinned copy');
+  assert.ok(tab(pinnedSplit, 'a')?.active, 'The active tab stays selected');
+  report.checks.push('Splitting a pinned tab keeps the pin and splits an unpinned copy of it');
   await close();
   report.passed = true;
   console.log(`${report.checks.length} focused split-view checks passed`);

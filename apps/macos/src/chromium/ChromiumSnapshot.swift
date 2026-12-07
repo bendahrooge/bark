@@ -5,7 +5,7 @@ import BarkCore
 
 // This model is a projection of Chromium's TabStripModel, never a second tab
 // database. Commands use session IDs, not indices that can change under us.
-struct ChromiumTab: Decodable, Identifiable {
+struct ChromiumTab: Decodable, Identifiable, Equatable {
     let id: Int
     // The tab strip slot survives closing a pinned session. Its new contents
     // receive a new command ID, but the hovered row stays under the pointer.
@@ -48,6 +48,9 @@ struct ChromiumTab: Decodable, Identifiable {
     // row is shown dimmed, and choosing it moves the tab into this window.
     var elsewhere: Int? = nil
     var isElsewhere: Bool { elsewhere != nil }
+    // Whether that window is showing the page; only then is the row dimmed.
+    var elsewhereViewed: Bool? = nil
+    var isDimmed: Bool { isElsewhere && elsewhereViewed == true }
     // A JPEG of the page, in the Control-Tab switcher only.
     var thumbnail: String? = nil
     // Set by Chromium from the committed entry, even while another URL is loading.

@@ -4383,10 +4383,16 @@ class SidebarMac::Impl : public TabStripModelObserver,
     return preview;
   }
 
-  // Saves the tabs of this window's spaces so other windows can preview them
+  // Saves the tabs of the profile's spaces so other windows can preview them
   // during a swipe even after a restart, before this profile's window opens.
+  // Every window of the profile writes the same lists, from all of its
+  // windows' tabs: each write makes every window take a new snapshot, so
+  // lists that differed by window would make them rewrite one another
+  // without end.
   void SaveSpacePreviews() {
     if (IsPrivate() || !tabs_ || tabs_->closing_all() || group_->restoring) return;
+    const auto siblings = SiblingWindows();
+    if (std::ranges::any_of(siblings, [](const Impl* host) { return host->group_->restoring; })) return;
     std::map<std::string, base::ListValue> by_space;
     const std::string profile_key = ProfileKey();
     for (const auto& value : catalog_.List()) {
@@ -4396,6 +4402,15 @@ class SidebarMac::Impl : public TabStripModelObserver,
       if (id && profile && *profile == profile_key) by_space.try_emplace(*id);
     }
     base::ListValue favorites;
+    // The global window order, so every window lists the tabs alike.
+    for (const Impl* host : Instances())
+      if (host == this || std::ranges::find(siblings, host) != siblings.end()) host->AddSpacePreviews(by_space, favorites);
+    // SetPreviewTabs can replace the preference list that catalog_.List() references.
+    for (auto& [id, tabs] : by_space) catalog_.SetPreviewTabs(id, std::move(tabs));
+    catalog_.SetPreviewFavorites(profile_key, std::move(favorites));
+  }
+
+  void AddSpacePreviews(std::map<std::string, base::ListValue>& by_space, base::ListValue& favorites) const {
     for (int i = 0; i < tabs_->count(); ++i) {
       auto* contents = tabs_->GetWebContentsAt(i);
       const std::string space = GetTabSpace(contents);
@@ -4422,9 +4437,6 @@ class SidebarMac::Impl : public TabStripModelObserver,
                               selected->second == sessions::SessionTabHelper::IdForTab(contents).id());
       found->second.Append(std::move(tab));
     }
-    // SetPreviewTabs can replace the preference list that catalog_.List() references.
-    for (auto& [id, tabs] : by_space) catalog_.SetPreviewTabs(id, std::move(tabs));
-    catalog_.SetPreviewFavorites(profile_key, std::move(favorites));
   }
 
   static bool ShowNativePreferences(BrowserWindowInterface* browser) {
@@ -4545,6 +4557,11 @@ class SidebarMac::Impl : public TabStripModelObserver,
         if (!favorite && GetTabSpace(contents) != active_space_) continue;
         auto tab = host->TabValue(i, false);
         tab.Set("elsewhere", host->view_->browser()->GetSessionID().id());
+        // Only a page that window shows is dimmed here.
+        const bool viewed = host->tabs_->active_index() == i ||
+            (host->tabs_->GetSplitForTab(i) &&
+             host->tabs_->GetSplitForTab(i) == host->tabs_->GetSplitForTab(host->tabs_->active_index()));
+        tab.Set("elsewhereViewed", viewed && host->view_->browser()->GetWindow()->IsVisible());
         (favorite ? favorite_rows : pin_rows).emplace_back(PinOrder(contents), std::move(tab));
       }
     }
@@ -4964,16 +4981,45 @@ class SidebarMac::Impl : public TabStripModelObserver,
     if (auto split = tabs_->GetSplitForTab(index)) tabs_->RemoveSplit(*split);
   }
 
+  // A pinned tab keeps its place and page, so a split uses an ordinary copy
+  // of it instead (Chromium gives both halves of a split the same pin
+  // state). Returns the copy, or the tab itself when it is not pinned; the
+  // active tab stays active unless it is the one copied. Null when the tab
+  // cannot be duplicated.
+  content::WebContents* SplittableTab(int index) {
+    if (!tabs_->ContainsIndex(index)) return nullptr;
+    if (!tabs_->IsTabPinned(index)) return tabs_->GetWebContentsAt(index);
+    auto* browser = view_->browser();
+    if (!chrome::CanDuplicateTabAt(browser, index)) return nullptr;
+    auto* active = tabs_->GetActiveWebContents();
+    const bool copying_active = index == tabs_->active_index();
+    auto* copy = chrome::DuplicateTabAt(browser, index);
+    int copy_index = copy ? tabs_->GetIndexOfWebContents(copy) : TabStripModel::kNoTab;
+    if (!tabs_->ContainsIndex(copy_index)) return nullptr;
+    if (tabs_->IsTabPinned(copy_index)) copy_index = tabs_->SetTabPinned(copy_index, false);
+    if (!IsPrivate()) SetTabSpace(copy, active_space_);
+    const int active_index = tabs_->GetIndexOfWebContents(copying_active ? copy : active);
+    if (tabs_->ContainsIndex(active_index) && tabs_->active_index() != active_index)
+      tabs_->ActivateTabAt(active_index);
+    return copy;
+  }
+
   // Shows the tab at `index` alongside the active tab, on the leading or
   // trailing half of the chosen layout. A split holds two tabs, so a tab
-  // already in a split leaves it first.
+  // already in a split leaves it first. Pinned tabs join as copies.
   void SplitWithActive(int index, split_tabs::SplitTabLayout layout, bool leading) {
     const int current = tabs_->active_index();
     if (!tabs_->ContainsIndex(index) || !tabs_->ContainsIndex(current) || index == current) return;
-    auto* dragged = tabs_->GetWebContentsAt(index);
-    auto* active = tabs_->GetWebContentsAt(current);
     // Favorites belong to every space, so they stay out of a space's split.
-    if (IsFavorite(dragged) || IsFavorite(active) || !InActiveSpace(index) || !InActiveSpace(current)) return;
+    if (IsFavorite(tabs_->GetWebContentsAt(index)) || IsFavorite(tabs_->GetWebContentsAt(current)) ||
+        !InActiveSpace(index) || !InActiveSpace(current)) return;
+    auto* dragged = tabs_->GetWebContentsAt(index);
+    if (!SplittableTab(current)) return;
+    index = tabs_->GetIndexOfWebContents(dragged);
+    dragged = SplittableTab(index);
+    auto* active = tabs_->GetActiveWebContents();
+    if (!dragged || !active || dragged == active) return;
+    index = tabs_->GetIndexOfWebContents(dragged);
     Unsplit(index);
     Unsplit(tabs_->GetIndexOfWebContents(active));
     index = tabs_->GetIndexOfWebContents(dragged);
@@ -5401,7 +5447,9 @@ class SidebarMac::Impl : public TabStripModelObserver,
                       text && (*text == "left" || *text == "top"));
     } else if (*action == "splitNew" && active) {
       // Chromium's "new split" page lists the open tabs to choose from.
-      if (!tabs_->GetSplitForTab(tabs_->active_index()) && !IsFavorite(active))
+      // A pinned page splits as an ordinary copy.
+      if (!tabs_->GetSplitForTab(tabs_->active_index()) && !IsFavorite(active) &&
+          SplittableTab(tabs_->active_index()))
         chrome::NewSplitTab(browser, split_tabs::SplitTabLayout::kSideBySide,
                             split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
     } else if (*action == "unsplit") {

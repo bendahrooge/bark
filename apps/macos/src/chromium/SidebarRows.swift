@@ -34,10 +34,16 @@ struct TabLoadingDot: View {
     }
 }
 
-struct ChromiumTabRow: View {
-    @ObservedObject var model: ChromiumSidebarModel
+/// A row draws only from its own tab and menu, which it compares, and does not
+/// observe the model: a loading tab changes many times a second, and every row
+/// recomputed its body and context menu on each change, on the thread that
+/// also delivers the page's scroll events.
+struct ChromiumTabRow: View, Equatable {
+    let model: ChromiumSidebarModel
     let tab: ChromiumTab
-    var compact = false
+    let compact: Bool
+    private let accent: Color
+    private let menu: TabRowMenu
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
@@ -50,9 +56,22 @@ struct ChromiumTabRow: View {
     private var pageTitle: String { tab.pageTitle }
     private var drifted: Bool { tab.pinned && tab.drifted == true }
 
+    init(model: ChromiumSidebarModel, tab: ChromiumTab, compact: Bool = false) {
+        self.model = model
+        self.tab = tab
+        self.compact = compact
+        accent = model.theme.accent
+        menu = model.rowMenu(for: tab)
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.tab == rhs.tab && lhs.compact == rhs.compact &&
+            lhs.accent == rhs.accent && lhs.menu == rhs.menu
+    }
+
     // Double-click a tab, or choose Rename, to give it a title of its own.
     private func startRenaming() {
-        guard !model.isIncognito else { return }
+        guard !menu.incognito else { return }
         draftTitle = title
         renaming = true
         DispatchQueue.main.async { titleFocused = true }
@@ -71,7 +90,7 @@ struct ChromiumTabRow: View {
                     Button("Copy Link") { model.copyLink(tab) }
                     Button("Duplicate") { model.send("duplicate", id: tab.id) }
                 }
-                if !model.isIncognito {
+                if !menu.incognito {
                     Button("Rename…") { startRenaming() }
                     if tab.customTitle != nil {
                         Button("Use Page Title") { model.send("renameTab", id: tab.id, text: "") }
@@ -89,18 +108,18 @@ struct ChromiumTabRow: View {
                     Button("Open in Split View") { model.send("splitTab", id: tab.id, text: "right") }
                 }
                 Divider()
-                if !model.isIncognito {
+                if !menu.incognito {
                     Button("Add to Favorites") { model.send("moveTab", id: tab.id, metadata: ["zone": "favorites", "before": ""]) }
                     Button(tab.pinned ? "Unpin tab" : "Pin tab") { model.send("pin", id: tab.id) }
                 }
-                if !model.isIncognito {
+                if !menu.incognito {
                     Menu("Move to Folder") {
-                        ForEach(model.folders) { folder in
-                            Button((tab.folder == folder.id ? "✓ " : "") + ChromiumFolderTree.path(folder, in: model.folders)) {
+                        ForEach(menu.folders) { folder in
+                            Button((tab.folder == folder.id ? "✓ " : "") + folder.label) {
                                 model.send("moveToFolder", id: tab.id, metadata: ["folder": folder.id])
                             }
                         }
-                        if !model.folders.isEmpty { Divider() }
+                        if !menu.folders.isEmpty { Divider() }
                         Button("New Folder") { model.requestNewFolder(containing: tab.id) }
                         if tab.folder != nil {
                             Button("Remove from Folder") { model.send("moveToFolder", id: tab.id, metadata: ["folder": ""]) }
@@ -108,10 +127,10 @@ struct ChromiumTabRow: View {
                     }
                 }
                 Button("Move to New Window") { model.send("detachTab", id: tab.id) }
-                if !model.moveTargets.isEmpty {
+                if !menu.spaces.isEmpty {
                     Menu("Move to Space") {
-                        ForEach(model.moveTargets) { space in
-                            Button((model.emoji(for: space).isEmpty ? "" : model.emoji(for: space) + " ") + space.displayName) {
+                        ForEach(menu.spaces) { space in
+                            Button(space.label) {
                                 model.send("moveTabToSpace", id: tab.id, text: space.id)
                             }
                         }
@@ -121,9 +140,9 @@ struct ChromiumTabRow: View {
                 Button(tab.closeLabel) { model.close(tab) }
                 // Pinned tabs are kept, as in Chromium's own tab menu.
                 Button("Close Other Tabs") { model.send("closeOthers", id: tab.id) }
-                    .disabled(!model.snapshot.sidebarTabs.contains { !$0.pinned && $0.id != tab.id })
+                    .disabled(!menu.hasOtherTabs)
                 Button("Close Tabs Below") { model.send("closeBelow", id: tab.id) }
-                    .disabled(!(model.snapshot.sidebarTabs.drop { $0.id != tab.id }.dropFirst().contains { !$0.pinned }))
+                    .disabled(!menu.hasTabsBelow)
     }
 
     @ViewBuilder private var icon: some View {
@@ -174,7 +193,7 @@ struct ChromiumTabRow: View {
     }
 
     @ViewBuilder private var trailing: some View {
-        TabBadgeSlot(tab: tab, accent: model.theme.accent)
+        TabBadgeSlot(tab: tab, accent: accent)
         if tab.audible == true || tab.muted == true {
             Button { model.send("mute", id: tab.id) } label: {
                 Image(systemName: tab.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -213,7 +232,7 @@ struct ChromiumTabRow: View {
         }.padding(.leading, 11).padding(.trailing, compact ? 3 : 6).frame(height: 36)
             .background {
                 if tab.active {
-                    SidebarSelectionBackground(tint: model.theme.accent)
+                    SidebarSelectionBackground(tint: accent)
                 } else {
                     RoundedRectangle(cornerRadius: 9, style: .continuous).fill(rowFill)
                 }
@@ -224,15 +243,16 @@ struct ChromiumTabRow: View {
         if tab.isElsewhere { elsewhereRow } else { liveRow }
     }
 
-    // Open in another window: dimmed, and choosing it moves the tab here.
+    // Open in another window: choosing it moves the tab here. Dimmed only
+    // while that window is showing it.
     private var elsewhereRow: some View {
         row
-            .opacity(0.45)
+            .opacity(tab.isDimmed ? 0.45 : 1)
             .contentShape(RoundedRectangle(cornerRadius: 9)).onTapGesture { model.select(tab) }
             .onHover { hovered = $0 }
-            .help("Open in another window. Click to move it to this window.")
+            .help(tab.isDimmed ? "Showing in another window. Click to move it to this window." : title)
             .accessibilityElement(children: .combine).accessibilityLabel(title)
-            .accessibilityValue("Pinned. Open in another window")
+            .accessibilityValue(tab.isDimmed ? "Pinned. Showing in another window" : "Pinned")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(named: "Move to This Window") { model.select(tab) }
             .accessibilityAction { model.select(tab) }
@@ -335,13 +355,27 @@ struct SidebarFolderHeader: View {
 }
 
 // A Favorites tile: a tab shown as its icon above every space of the profile.
-struct FavoriteTile: View {
-    @ObservedObject var model: ChromiumSidebarModel
+/// Like a tab row, a tile compares its own tab instead of observing the model.
+struct FavoriteTile: View, Equatable {
+    let model: ChromiumSidebarModel
     let tab: ChromiumTab
     let showsTitle: Bool
+    private let accent: Color
     @State private var hovered = false
     @Environment(\.colorScheme) private var scheme
     private var title: String { tab.displayTitle }
+
+    init(model: ChromiumSidebarModel, tab: ChromiumTab, showsTitle: Bool) {
+        self.model = model
+        self.tab = tab
+        self.showsTitle = showsTitle
+        accent = model.theme.accent
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.tab == rhs.tab && lhs.showsTitle == rhs.showsTitle && lhs.accent == rhs.accent
+    }
+
     var body: some View {
         ZStack {
             if tab.active {
@@ -352,11 +386,11 @@ struct FavoriteTile: View {
                     .fill(Color.white.opacity(scheme == .dark ? 0.26 : 0.92))
                     .overlay {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(model.theme.accent.opacity(scheme == .dark ? 0.10 : 0.05))
+                            .fill(accent.opacity(scheme == .dark ? 0.10 : 0.05))
                     }
                     .overlay {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(model.theme.accent.opacity(scheme == .dark ? 0.75 : 0.6), lineWidth: 1.5)
+                            .strokeBorder(accent.opacity(scheme == .dark ? 0.75 : 0.6), lineWidth: 1.5)
                     }
                     .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.10), radius: 3, y: 1)
             } else {
@@ -371,23 +405,23 @@ struct FavoriteTile: View {
                         if !tab.isBlank, let icon = tab.faviconImage { Image(nsImage: icon).resizable().scaledToFit() }
                         else { Image(systemName: "square.fill").foregroundStyle(.secondary) }
                     }.frame(width: 14, height: 14)
-                    if !showsTitle { TabBadgeSlot(tab: tab, accent: model.theme.accent, small: true) }
+                    if !showsTitle { TabBadgeSlot(tab: tab, accent: accent, small: true) }
                 }
                 if showsTitle {
                     Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    TabBadgeSlot(tab: tab, accent: model.theme.accent)
+                    TabBadgeSlot(tab: tab, accent: accent)
                 }
             }.padding(.horizontal, showsTitle ? 16 : 0)
         }.frame(height: 46)
             .overlay(alignment: .topTrailing) {
                 if tab.loading { TabLoadingDot().padding(7) }
             }
-            .opacity(tab.isElsewhere ? 0.45 : 1)
+            .opacity(tab.isDimmed ? 0.45 : 1)
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).onTapGesture { model.select(tab) }
             .onHover { hovered = $0 }
-            .help(tab.isElsewhere ? title + " — open in another window. Click to move it here." : title)
+            .help(tab.isDimmed ? title + " — showing in another window. Click to move it here." : title)
             .accessibilityElement().accessibilityLabel(title).accessibilityAddTraits(.isButton)
-            .accessibilityValue(tab.isElsewhere ? "Favorite. Open in another window"
+            .accessibilityValue(tab.isDimmed ? "Favorite. Showing in another window"
                                 : (tab.active ? "Selected. Favorite" : "Favorite") + (tab.loading ? ". Loading" : ""))
             .accessibilityAction { model.select(tab) }
             .contextMenu {
