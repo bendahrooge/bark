@@ -154,47 +154,74 @@ try {
   assert.ok(tabIn(windowById(state, source), 'keep-pin').pinned);
   report.checks.push('Dragging a pinned tab out converts only that tab to an ordinary tab');
 
-  // The new window lists the space's pins and Favorites that live in the
-  // source, dimmed; choosing one moves the same live tab across.
+  // A dragged-out window is blank: it lists none of the profile's pins or
+  // Favorites, only the tab dragged into it.
   const listed = (window, name, list = 'tabs') => window[list].find(tab => tab.url === base + '/' + name);
-  state = await waitFor(state => listed(windowById(state, pinnedDestination.windowId), 'keep-pin')?.elsewhere === source &&
-    listed(windowById(state, pinnedDestination.windowId), 'keep-favorite', 'favorites')?.elsewhere === source, 'pins listed in new window');
-  assert.equal(listed(windowById(state, pinnedDestination.windowId), 'keep-pin').pinned, true);
+  const blank = window => window.blankWindow === true && window.tabs.every(tab => !tab.pinned && !tab.elsewhere) &&
+    window.favorites.length === 0;
+  state = await waitFor(state => blank(windowById(state, pinnedDestination.windowId)) &&
+    windowById(state, pinnedDestination.windowId).tabs.length === 1, 'blank dragged-out window');
+  assert.ok(blank(windowById(state, detached.windowId)), 'The first dragged-out window is blank too');
+  assert.equal(windowById(state, source).blankWindow, false);
+  report.checks.push('Dragging a tab out opens a blank window that shares the profile but lists no pins or Favorites');
+
+  // File > New Blank Window opens the same kind of window on a new tab.
+  const before = new Set(state.windows.map(window => window.windowId));
+  await command('newBlankWindow', {windowId: source});
+  state = await waitFor(state => state.windows.some(window => !before.has(window.windowId) && window.visible &&
+    window.allTabs.length === 1 && blank(window)), 'new blank window');
+  const fresh = state.windows.find(window => !before.has(window.windowId));
+  assert.equal(fresh.profile, windowById(state, source).profile);
+  assert.equal(fresh.activeSpaceId, windowById(state, source).activeSpaceId);
+  await command('testCloseWindow', {windowId: fresh.windowId});
+  await waitFor(state => !windowById(state, fresh.windowId), 'close new blank window');
+  report.checks.push('New Blank Window opens a window of the same profile and space with no pins or Favorites');
+
+  await command('testNewSharedWindow', {windowId: source});
+  state = await waitFor(state => state.windows.some(window => !before.has(window.windowId) &&
+    window.visible && window.blankWindow === false), 'ordinary second window');
+  const shared = state.windows.find(window => !before.has(window.windowId) && window.blankWindow === false);
+
+  // An ordinary second window lists the space's pins and Favorites that live
+  // in the source; choosing one moves the same live tab across.
+  state = await waitFor(state => listed(windowById(state, shared.windowId), 'keep-pin')?.elsewhere === source &&
+    listed(windowById(state, shared.windowId), 'keep-favorite', 'favorites')?.elsewhere === source, 'pins listed in new window');
+  assert.equal(listed(windowById(state, shared.windowId), 'keep-pin').pinned, true);
   const keepPin = id('keep-pin');
   // Every window lists the pins in one order, whichever window holds each.
   const pinOrder = window => window.tabs.filter(tab => tab.pinned).map(tab => tab.url.slice(base.length + 1));
-  const sameOrder = state => [source, pinnedDestination.windowId].every(window =>
+  const sameOrder = state => [source, shared.windowId].every(window =>
     pinOrder(windowById(state, window)).join() === 'keep-pin,last-pin');
   assert.ok(sameOrder(state), 'A new window lists the pins in the source order');
   const pinLoads = requests.get('/keep-pin');
-  await command('claimTab', {windowId: pinnedDestination.windowId, id: keepPin, metadata: {window: String(source)}});
-  state = await waitFor(state => owner(state, 'keep-pin')?.windowId === pinnedDestination.windowId &&
-    listed(windowById(state, source), 'keep-pin')?.elsewhere === pinnedDestination.windowId, 'claimed pin');
-  assert.equal(tabIn(windowById(state, pinnedDestination.windowId), 'keep-pin').id, keepPin, 'The same live tab moves');
-  assert.ok(tabIn(windowById(state, pinnedDestination.windowId), 'keep-pin').pinned);
-  assert.ok(listed(windowById(state, pinnedDestination.windowId), 'keep-pin').active);
+  await command('claimTab', {windowId: shared.windowId, id: keepPin, metadata: {window: String(source)}});
+  state = await waitFor(state => owner(state, 'keep-pin')?.windowId === shared.windowId &&
+    listed(windowById(state, source), 'keep-pin')?.elsewhere === shared.windowId, 'claimed pin');
+  assert.equal(tabIn(windowById(state, shared.windowId), 'keep-pin').id, keepPin, 'The same live tab moves');
+  assert.ok(tabIn(windowById(state, shared.windowId), 'keep-pin').pinned);
+  assert.ok(listed(windowById(state, shared.windowId), 'keep-pin').active);
   assert.equal(requests.get('/keep-pin'), pinLoads, 'Moving the pin must not reload it');
   assert.ok(sameOrder(state), 'Moving a pin to another window keeps the pin order in both');
   // Only a page the other window is showing is dimmed.
   assert.equal(listed(windowById(state, source), 'keep-pin').elsewhereViewed, true,
     'The pin the other window shows is dimmed');
-  assert.equal(listed(windowById(state, pinnedDestination.windowId), 'keep-favorite', 'favorites').elsewhereViewed,
+  assert.equal(listed(windowById(state, shared.windowId), 'keep-favorite', 'favorites').elsewhereViewed,
     !!tabIn(windowById(state, source), 'keep-favorite')?.active, 'A Favorite is dimmed only while its window shows it');
   report.checks.push('Pins and Favorites in another window are dimmed only while that window shows them');
-  await command('claimTab', {windowId: source, id: keepPin, metadata: {window: String(pinnedDestination.windowId)}});
+  await command('claimTab', {windowId: source, id: keepPin, metadata: {window: String(shared.windowId)}});
   state = await waitFor(state => owner(state, 'keep-pin')?.windowId === source &&
     !listed(windowById(state, source), 'keep-pin')?.elsewhere, 'pin returned to source');
   await waitFor(sameOrder, 'pin order after the pin returns');
   assert.deepEqual(windowById(ui.latest, source).allTabs.filter(tab => tab.pinned && tab.url.endsWith('-pin'))
     .map(tab => tab.url.slice(base.length + 1)), ['keep-pin', 'last-pin'], 'A returning pin takes its place in the tab strip');
   // Dropping a pin before one that is open in another window reorders both.
-  await command('claimTab', {windowId: pinnedDestination.windowId, id: keepPin, metadata: {window: String(source)}});
-  await waitFor(state => owner(state, 'keep-pin')?.windowId === pinnedDestination.windowId && sameOrder(state), 'claim before reorder');
-  const reordered = state => [source, pinnedDestination.windowId].every(window =>
+  await command('claimTab', {windowId: shared.windowId, id: keepPin, metadata: {window: String(source)}});
+  await waitFor(state => owner(state, 'keep-pin')?.windowId === shared.windowId && sameOrder(state), 'claim before reorder');
+  const reordered = state => [source, shared.windowId].every(window =>
     pinOrder(windowById(state, window)).join() === 'last-pin,keep-pin');
   await command('moveTab', {windowId: source, id: id('last-pin'), metadata: {zone: 'pinned', before: String(keepPin)}});
   await waitFor(reordered, 'reorder across windows');
-  await command('claimTab', {windowId: source, id: keepPin, metadata: {window: String(pinnedDestination.windowId)}});
+  await command('claimTab', {windowId: source, id: keepPin, metadata: {window: String(shared.windowId)}});
   await waitFor(state => owner(state, 'keep-pin')?.windowId === source && reordered(state), 'order kept after reorder and return');
   report.checks.push('Windows of a profile list its pins in one shared order, kept when a pin moves between them');
   report.checks.push('Another window lists the space’s pins and Favorites dimmed; choosing one moves that live tab there without reloading');
@@ -225,10 +252,25 @@ try {
   const movedGroup = owner(state, 'live-state').windowGroup;
   report.checks.push('Dragging the last open tab leaves a blank source workspace and does not copy pins');
 
-  await command('testCloseWindow', {windowId: pinnedDestination.windowId});
-  await waitFor(state => !windowById(state, pinnedDestination.windowId), 'close detached window');
-  assert.ok(windowById(ui.latest, source)?.visible && tabIn(windowById(ui.latest, source), 'keep-pin').pinned);
-  report.checks.push('Closing a detached window leaves the original workspace open');
+  // Pins and Favorites living in a window that closes move to one that stays.
+  const keepFavorite = id('keep-favorite');
+  await command('claimTab', {windowId: shared.windowId, id: keepPin, metadata: {window: String(source)}});
+  await command('claimTab', {windowId: shared.windowId, id: keepFavorite, metadata: {window: String(source)}});
+  await waitFor(state => owner(state, 'keep-pin')?.windowId === shared.windowId &&
+    owner(state, 'keep-favorite')?.windowId === shared.windowId, 'pin and Favorite in the window to close');
+  const handoverLoads = [requests.get('/keep-pin'), requests.get('/keep-favorite')];
+  await command('testCloseWindow', {windowId: shared.windowId});
+  await waitFor(state => !windowById(state, shared.windowId), 'close detached window');
+  state = await waitFor(state => owner(state, 'keep-pin')?.windowId === source &&
+    owner(state, 'keep-favorite')?.windowId === source, 'pin and Favorite handed to the open window');
+  assert.ok(windowById(state, source)?.visible);
+  assert.equal(tabIn(windowById(state, source), 'keep-pin').id, keepPin, 'The same live pin moves');
+  assert.equal(tabIn(windowById(state, source), 'keep-favorite').id, keepFavorite, 'The same live Favorite moves');
+  assert.ok(tabIn(windowById(state, source), 'keep-pin').pinned);
+  assert.ok(windowById(state, source).favorites.some(tab => tab.url === base + '/keep-favorite' && !tab.elsewhere));
+  assert.deepEqual([requests.get('/keep-pin'), requests.get('/keep-favorite')], handoverLoads, 'Handing over must not reload');
+  await waitFor(state => pinOrder(windowById(state, source)).join() === 'last-pin,keep-pin', 'pin order after the handover');
+  report.checks.push('Closing a window hands its pins and Favorites to the open window instead of closing them');
 
   const independentGroups = Object.fromEntries(['live-state', 'move-favorite', 'split-b']
     .map(name => [name, owner(ui.latest, name).windowGroup]));
@@ -242,9 +284,11 @@ try {
   for (const [name, group] of Object.entries(independentGroups)) {
     assert.equal(owner(state, name).windowGroup, group, name + ' must keep its independent window group');
     assert.ok(emptyPins(owner(state, name)));
+    assert.ok(blank(owner(state, name)), name + ' must restore as a blank window');
   }
   assert.equal(owner(state, 'live-state').windowGroup, movedGroup);
   assert.equal(owner(state, 'keep-pin').windowGroup, originalGroup);
+  assert.equal(owner(state, 'keep-pin').blankWindow, false);
   assert.notEqual(owner(state, 'live-state').windowId, owner(state, 'keep-pin').windowId);
   assert.ok(emptyPins(owner(state, 'live-state')));
   assert.ok(tabIn(owner(state, 'keep-pin'), 'keep-pin').pinned);

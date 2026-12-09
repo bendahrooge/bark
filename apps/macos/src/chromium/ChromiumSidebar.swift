@@ -80,9 +80,31 @@ private struct TabContentOriginKey: PreferenceKey {
     static func reduce(value: inout CGPoint, nextValue: () -> CGPoint) { value = nextValue() }
 }
 
-/// Holds the scrolled content origin without invalidating the sidebar, so
-/// scrolling does not re-render every row and the chrome around them.
-private final class TabContentOrigin { var point: CGPoint = .zero }
+/// Holds each page's scrolled content origin without invalidating the sidebar,
+/// so scrolling does not re-render every row and the chrome around them. Kept
+/// by Space: a page reports its origin only when it changes, which can be long
+/// before a swipe makes it the active page.
+private final class TabContentOrigin { var points: [String: CGPoint] = [:] }
+
+/// Reports every left mouse press and release the app receives. A gesture
+/// whose view goes away, or is interrupted, never hears about its release.
+private struct LeftMouseMonitor: ViewModifier {
+    let action: (NSEvent.EventType) -> Void
+    @State private var monitor: Any?
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
+                action(event.type)
+                return event
+            }
+        }.onDisappear {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+    }
+}
 
 private struct EnclosingScrollView: NSViewRepresentable {
     let configure: (NSScrollView) -> Void
@@ -167,7 +189,7 @@ struct ChromiumSidebar: View {
     private var pagerOrigin: CGPoint { sidebarFrames[Self.pagerKey]?.origin ?? .zero }
     /// The scrolled tab content's origin in the sidebar's coordinate space.
     private var tabContentSidebarOrigin: CGPoint {
-        let pager = pagerOrigin, content = tabContentOrigin.point
+        let pager = pagerOrigin, content = tabContentOrigin.points[model.outgoingSpace?.id ?? ""] ?? .zero
         return CGPoint(x: pager.x + content.x, y: pager.y + content.y)
     }
     /// Every reported frame, in the sidebar's coordinate space.
@@ -236,6 +258,7 @@ struct ChromiumSidebar: View {
                     if tabDrag?.dropped == false { tabDrag = nil }
                 }
             }
+            .modifier(LeftMouseMonitor { type in endAbandonedDrag(type) })
             .onDisappear { model.draggingTab = false; model.resizingSidebar = false; model.splitDrop.end() }
             .onChange(of: draft?.id) { _ in model.presentingSidebarUI = showingImport || creatingProfile || settingsSpace != nil || draft != nil }
             .onChange(of: settingsSpace?.id) { _ in model.presentingSidebarUI = showingImport || creatingProfile || settingsSpace != nil || draft != nil }
@@ -321,7 +344,8 @@ struct ChromiumSidebar: View {
     // (see `pagerOrigin`).
     private func spacePage(_ space: ChromiumSpace?, tabs: [ChromiumTab], emoji: String, tint: Color,
                            interactive: Bool) -> AnyView {
-        AnyView(VStack(alignment: .leading, spacing: 0) {
+        let pageID = space?.id ?? ""
+        return AnyView(VStack(alignment: .leading, spacing: 0) {
             // Across profiles, Favorites slide with their space, in the
             // same place as the fixed grid they stand in for.
             if model.crossProfileMotion {
@@ -373,7 +397,7 @@ struct ChromiumSidebar: View {
                         }
                     }.allowsHitTesting(false))
             }.scrollIndicators(interactive ? .automatic : .hidden)
-                .onPreferenceChange(TabContentOriginKey.self) { if interactive { tabContentOrigin.point = $0 } }
+                .onPreferenceChange(TabContentOriginKey.self) { tabContentOrigin.points[pageID] = $0 }
                 // The scrollbar overlays only the tabs; the resize target is
                 // hosted on the outer boundary, without reserving row width.
                 .frame(minHeight: 0, maxHeight: .infinity)
@@ -808,6 +832,23 @@ struct ChromiumSidebar: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             if tabDrag?.session == drag.session { tabDrag = nil }
         }
+    }
+
+    /// A carried tab cannot outlive the mouse button. Its gesture normally
+    /// ends it, but not when its row or page went away during the drag, and
+    /// the tab would then stay floating over the sidebar.
+    private func endAbandonedDrag(_ type: NSEvent.EventType) {
+        guard let drag = tabDrag, !drag.dropped else { return }
+        func end() {
+            guard tabDrag?.session == drag.session, tabDrag?.dropped == false else { return }
+            tabDrag = nil
+            model.draggingTab = false
+            model.splitDrop.end()
+        }
+        // A new press: whatever is still being carried was never released.
+        if type == .leftMouseDown { end() }
+        // A release: give the gesture a moment to drop the tab itself.
+        else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: end) }
     }
 
     // MARK: Archive

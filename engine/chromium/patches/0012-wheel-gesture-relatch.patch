@@ -1,0 +1,107 @@
+diff --git a/components/input/render_widget_host_input_event_router.cc b/components/input/render_widget_host_input_event_router.cc
+--- a/components/input/render_widget_host_input_event_router.cc
++++ b/components/input/render_widget_host_input_event_router.cc
+@@ -414,6 +414,7 @@ void RenderWidgetHostInputEventRouter::OnRenderWidgetHostViewInputDestroyed(
+ 
+   if (view == wheel_target_) {
+     wheel_target_ = nullptr;
++    wheel_target_lost_mid_gesture_ = true;
+   }
+ 
+   if (view == mouse_capture_target_) {
+@@ -605,7 +606,8 @@ RenderWidgetHostInputEventRouter::FindMouseWheelEventTarget(
+   }
+ 
+   if (event.phase == blink::WebMouseWheelEvent::kPhaseBegan ||
+-      event.phase == blink::WebMouseWheelEvent::kPhaseMayBegin) {
++      event.phase == blink::WebMouseWheelEvent::kPhaseMayBegin ||
++      ShouldRelatchWheelTarget(root_view, event)) {
+     auto result =
+         FindViewAtLocation(root_view, event.PositionInWidget(),
+                            viz::EventSource::MOUSE, &transformed_point);
+@@ -616,6 +618,26 @@ RenderWidgetHostInputEventRouter::FindMouseWheelEventTarget(
+   return {nullptr, /*should_query_view=*/false, std::nullopt};
+ }
+ 
++bool RenderWidgetHostInputEventRouter::ShouldRelatchWheelTarget(
++    RenderWidgetHostViewInput* root_view,
++    const blink::WebMouseWheelEvent& event) const {
++  // Only while the fingers are still moving on the trackpad. Momentum that
++  // began on the old page ends with it, as does any other wheel input.
++  if (event.phase != blink::WebMouseWheelEvent::kPhaseChanged &&
++      event.phase != blink::WebMouseWheelEvent::kPhaseStationary) {
++    return false;
++  }
++  if (event_targeter_->is_auto_scroll_in_progress()) {
++    return false;
++  }
++  // A page that entered the back/forward cache keeps its view alive, but that
++  // view no longer belongs to the page now receiving the events.
++  if (wheel_target_) {
++    return wheel_target_->GetRootView() != root_view;
++  }
++  return wheel_target_lost_mid_gesture_;
++}
++
+ RenderWidgetTargetResult RenderWidgetHostInputEventRouter::FindViewAtLocation(
+     RenderWidgetHostViewInput* root_view,
+     const gfx::PointF& point,
+@@ -826,6 +848,16 @@ void RenderWidgetHostInputEventRouter::DispatchMouseWheelEvent(
+     if (mouse_wheel_event.phase == blink::WebMouseWheelEvent::kPhaseBegan ||
+         mouse_wheel_event.phase == blink::WebMouseWheelEvent::kPhaseMayBegin) {
+       wheel_target_ = target;
++      wheel_target_lost_mid_gesture_ = false;
++    } else if (ShouldRelatchWheelTarget(root_view, mouse_wheel_event)) {
++      // Bark: the page this gesture began on was replaced. Continue the
++      // gesture on the page now under the pointer; its wheel queue starts a
++      // new scroll for the first event it receives.
++      if (bubbling_gesture_scroll_target_) {
++        CancelScrollBubbling();
++      }
++      wheel_target_ = target;
++      wheel_target_lost_mid_gesture_ = false;
+     } else {
+       if (wheel_target_) {
+         // If middle click autoscroll is in progress, browser routes all input
+@@ -847,6 +879,16 @@ void RenderWidgetHostInputEventRouter::DispatchMouseWheelEvent(
+     }
+   }
+ 
++  // Bark: a finished gesture no longer has anything to continue.
++  if (mouse_wheel_event.phase == blink::WebMouseWheelEvent::kPhaseEnded ||
++      mouse_wheel_event.phase == blink::WebMouseWheelEvent::kPhaseCancelled ||
++      mouse_wheel_event.momentum_phase ==
++          blink::WebMouseWheelEvent::kPhaseEnded ||
++      mouse_wheel_event.momentum_phase ==
++          blink::WebMouseWheelEvent::kPhaseCancelled) {
++    wheel_target_lost_mid_gesture_ = false;
++  }
++
+   if (!target) {
+     root_view->WheelEventAck(
+         mouse_wheel_event,
+diff --git a/components/input/render_widget_host_input_event_router.h b/components/input/render_widget_host_input_event_router.h
+--- a/components/input/render_widget_host_input_event_router.h
++++ b/components/input/render_widget_host_input_event_router.h
+@@ -346,6 +346,12 @@ class COMPONENT_EXPORT(INPUT) RenderWidgetHostInputEventRouter final
+   RenderWidgetTargetResult FindMouseWheelEventTarget(
+       RenderWidgetHostViewInput* root_view,
+       const blink::WebMouseWheelEvent& event) const;
++  // Bark: true when a trackpad gesture is still underway but the page it was
++  // latched to has been replaced (e.g. a navigation committed mid-gesture).
++  // The rest of the gesture is then re-targeted at the page under the pointer
++  // instead of being dropped.
++  bool ShouldRelatchWheelTarget(RenderWidgetHostViewInput* root_view,
++                                const blink::WebMouseWheelEvent& event) const;
+   // Returns target for first TouchStart in a sequence, or a null target
+   // otherwise.
+   RenderWidgetTargetResult FindTouchEventTarget(
+@@ -434,6 +440,8 @@ class COMPONENT_EXPORT(INPUT) RenderWidgetHostInputEventRouter final
+   raw_ptr<RenderWidgetHostViewInput> bubbling_gesture_scroll_origin_ = nullptr;
+   // Used to target wheel events for the duration of a scroll.
+   raw_ptr<RenderWidgetHostViewInput> wheel_target_ = nullptr;
++  // Bark: |wheel_target_| was destroyed while its gesture was in progress.
++  bool wheel_target_lost_mid_gesture_ = false;
+   // Maintains the same target between mouse down and mouse up.
+   raw_ptr<RenderWidgetHostViewInput> mouse_capture_target_ = nullptr;
+   // There is no mouse capture set if a mouse down event dispatches to main

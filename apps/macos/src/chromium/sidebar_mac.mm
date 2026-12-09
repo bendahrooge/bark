@@ -57,6 +57,7 @@
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/download/download_prefs.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
@@ -285,6 +286,9 @@ struct WindowGroup {
   std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   bool closing = false;
   bool restoring = false;
+  // A blank window lists only its own tabs, not the pins and Favorites that
+  // live in the profile's other windows. Saved by group id across restarts.
+  bool blank = false;
   // Set once the user explicitly selects a space in this window. A pending
   // session-restore presentation must not override that choice.
   bool user_presented = false;
@@ -585,6 +589,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     ExternalLink() = &OpenExternalLink;
     ExternalTabDestination() = &DismissAddressForExternalTab;
     ToastPresenter() = &ShowBarkToast;
+    WindowClosing() = &HandOverPinsOnClose;
     InstallExtensionsMenu();
     if (!IsPrivate()) {
       SetSpaceProfileMover(&MoveFromSettings);
@@ -917,6 +922,9 @@ class SidebarMac::Impl : public TabStripModelObserver,
         const bool order = meta.Remove("pinOrder");
         return url || folder || home || visited || order;
       });
+      // Pins never archive, so their last-shown time can be old. Count an
+      // unpinned tab as seen now, or the next archive sweep closes it.
+      TouchTab(contents);
     } else {
       RememberPinnedPage(contents, true);
     }
@@ -1069,7 +1077,40 @@ class SidebarMac::Impl : public TabStripModelObserver,
     }
     return nullptr;
   }
+  // File > New Blank Window (⌃⌘N), under New Window. Chromium can rebuild the
+  // main menu, so this runs with every snapshot and adds the item only once.
+  static void InstallBlankWindowMenuItem() {
+    NSMenu* file = nil;
+    for (NSMenuItem* item in NSApp.mainMenu.itemArray) {
+      if (!item.submenu) continue;
+      if ([item.submenu indexOfItemWithTag:IDC_NEW_WINDOW] >= 0) file = item.submenu;
+    }
+    if (!file) return;
+    for (NSMenuItem* item in file.itemArray)
+      if ([item.identifier isEqualToString:@"BarkNewBlankWindow"]) return;
+    auto* delegate = [[BarkExtensionsMenuDelegate alloc] init];
+    delegate.invoke = &InvokeNewBlankWindow;
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"New Blank Window"
+                                                  action:@selector(invokeItem:) keyEquivalent:@"n"];
+    item.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
+    item.identifier = @"BarkNewBlankWindow";
+    item.target = delegate;
+    // The item's target is weak; AppKit keeps the represented object.
+    item.representedObject = delegate;
+    [file insertItem:item atIndex:[file indexOfItemWithTag:IDC_NEW_WINDOW] + 1];
+  }
+  static void InvokeNewBlankWindow(NSMenuItem*) {
+    Impl* host = ActiveMenuHost();
+    if (!host || host->IsPrivate()) {
+      host = nullptr;
+      for (auto* candidate : Instances())
+        if (!candidate->IsPrivate() && candidate->tabs_ && !candidate->tabs_->closing_all() &&
+            !candidate->group_->closing) host = candidate;
+    }
+    if (host) host->OpenBlankWindow();
+  }
   static NSMenu* InstallExtensionsMenu() {
+    InstallBlankWindowMenuItem();
     NSMenu* main = NSApp.mainMenu;
     if (!main) return nil;
     for (NSMenuItem* item in main.itemArray)
@@ -1482,6 +1523,15 @@ class SidebarMac::Impl : public TabStripModelObserver,
       for (auto* host : Instances()) {
         if (host->view_->browser()->GetSessionID().id() != request.FindInt("windowId").value_or(-1)) continue;
         if (*action == "testCloseWindow") chrome::CloseWindow(host->view_->browser());
+        else if (*action == "testNewSharedWindow") {
+          // An ordinary second window of the profile, which lists its pins.
+          if (Impl* target = host->CreateEmptyWindow(/*blank=*/false)) {
+            target->NavigateTo(GURL("about:blank"), true);
+            target->AdoptTabs();
+            target->view_->browser()->GetWindow()->Show();
+            target->QueueSnapshot();
+          }
+        }
         else if (*action == "testCloseTab") chrome::CloseTab(host->view_->browser());
         else if (*action == "testDetachDuringSessionRebuild") {
           auto* session = SessionServiceFactory::GetForProfileIfExisting(host->view_->GetProfile());
@@ -3575,6 +3625,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       if (restored.empty() || restored_group_attached_) continue;
       restored_group_attached_ = true;
       group_->id = restored;
+      group_->blank = IsBlankGroup(restored);
       for (auto* host : Instances()) {
         if (host != this && !host->IsPrivate() && host->group_->id == restored) {
           group_ = host->group_;
@@ -4550,7 +4601,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       if (tabs_->IsTabPinned(i)) pin_rows.emplace_back(order, TabValue(i, tabs_->active_index() == i));
       else unpinned.Append(TabValue(i, tabs_->active_index() == i));
     }
-    for (auto* host : SiblingWindows()) {
+    for (auto* host : group_->blank ? std::vector<Impl*>() : SiblingWindows()) {
       for (int i = 0; i < host->tabs_->count() && host->tabs_->IsTabPinned(i); ++i) {
         auto* contents = host->tabs_->GetWebContentsAt(i);
         const bool favorite = host->IsFavorite(contents);
@@ -4607,9 +4658,14 @@ class SidebarMac::Impl : public TabStripModelObserver,
           (i + 1 < spaces.size() && spaces[i + 1].GetDict().FindBool("active").value_or(false));
       if (adjacent || id == switch_preview_space_) {
         const std::string& space_profile = *space.FindString("profile");
-        previews.Set(id, SpacePreview(id, space_profile));
+        auto preview = SpacePreview(id, space_profile);
+        // A blank window shows no pins, so neither does its swipe preview.
+        if (group_->blank) preview.EraseIf([](const base::Value& tab) {
+          return tab.is_dict() && tab.GetDict().FindBool("pinned").value_or(false);
+        });
+        previews.Set(id, std::move(preview));
         // Favorites belong to a profile; a swipe into another one shows its own.
-        if (space_profile != ProfileKey() && !favorite_previews.Find(space_profile))
+        if (!group_->blank && space_profile != ProfileKey() && !favorite_previews.Find(space_profile))
           favorite_previews.Set(space_profile, FavoritesPreview(space_profile));
       }
     }
@@ -4656,6 +4712,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       default: state.Set("appearance", "system"); break;
     }
     state.Set("windowVisible", view_->browser()->GetWindow()->IsVisible());
+    state.Set("blankWindow", group_->blank);
     state.Set("profile", profile->GetPath().AsUTF8Unsafe());
     // A queued snapshot can run after the last tab closes but before its
     // native window is destroyed. Chromium's forward helper requires a tab.
@@ -4844,6 +4901,121 @@ class SidebarMac::Impl : public TabStripModelObserver,
     source->QueueGroupSnapshot();
   }
 
+  // A profile's pins and Favorites each live in one of its windows and are
+  // listed in all of them. When one of several windows closes by itself (not
+  // when Bark quits), they move to a window that stays open; otherwise they
+  // would leave the session with the closing window.
+  static void HandOverPinsOnClose(BrowserWindowInterface* browser) {
+    if (browser_shutdown::IsTryingToQuit()) return;
+    Impl* source = nullptr;
+    for (auto* host : Instances())
+      if (host->view_->browser() == browser) source = host;
+    if (!source || source->IsPrivate() || !source->tabs_ || source->tabs_->closing_all() ||
+        source->tabs_->empty() || !source->tabs_->IsTabPinned(0) ||
+        IsProfileDirectoryScheduledForDeletion(source->view_->GetProfile()->GetPath())) return;
+    // Prefer a window that lists pins, then one on screen over a hidden
+    // profile host of another window. A blank window is the last resort: the
+    // pins then show there, which beats closing them.
+    const auto rank = [](Impl* host) {
+      return (host->group_->blank ? 0 : 2) + (host->view_->browser()->GetWindow()->IsVisible() ? 1 : 0);
+    };
+    Impl* destination = nullptr;
+    for (auto* host : source->SiblingWindows()) {
+      if (host->group_ == source->group_) continue;
+      if (!destination || rank(host) > rank(destination)) destination = host;
+    }
+    if (destination) destination->TakePinsFrom(source);
+  }
+
+  void TakePinsFrom(Impl* source) {
+    std::vector<base::WeakPtr<content::WebContents>> moving;
+    for (int i = 0; i < source->tabs_->count() && source->tabs_->IsTabPinned(i); ++i)
+      moving.push_back(source->tabs_->GetWebContentsAt(i)->GetWeakPtr());
+    if (moving.empty()) return;
+    auto* shown = tabs_->GetActiveWebContents();
+    for (const auto& weak : moving) {
+      auto* contents = weak.get();
+      if (!contents) continue;
+      int index = source->tabs_->GetIndexOfWebContents(contents);
+      if (index == TabStripModel::kNoTab) continue;
+      source->Unsplit(index);
+      index = source->tabs_->GetIndexOfWebContents(contents);
+      if (index == TabStripModel::kNoTab) continue;
+      chrome::MoveTabsToExistingWindow(source->view_->browser(), view_->browser(), {index});
+      index = tabs_->GetIndexOfWebContents(contents);
+      if (index == TabStripModel::kNoTab) continue;
+      if (!tabs_->IsTabPinned(index)) index = tabs_->SetTabPinned(index, true);
+      // Keep the shared pin order, as when a pin is claimed.
+      const double order = PinOrder(contents);
+      for (int i = 0; i < index; ++i) {
+        if (PinOrder(tabs_->GetWebContentsAt(i)) <= order) continue;
+        tabs_->MoveWebContentsAt(index, i, false);
+        break;
+      }
+      PersistTab(contents);
+    }
+    // The window that stays keeps showing what it showed.
+    if (const int index = shown ? tabs_->GetIndexOfWebContents(shown) : TabStripModel::kNoTab;
+        tabs_->ContainsIndex(index) && tabs_->active_index() != index) tabs_->ActivateTabAt(index);
+    AdoptTabs();
+    if (auto* session = SessionServiceFactory::GetForProfileIfExisting(view_->GetProfile()))
+      session->TrackWindowAfterTabMove(view_->browser());
+    QueueGroupSnapshot();
+  }
+
+  // MARK: Blank windows
+
+  static bool IsBlankGroup(const std::string& id) {
+    if (id.empty()) return false;
+    const auto& blank = g_browser_process->local_state()->GetList(kBlankWindowGroupsPref);
+    return std::ranges::any_of(blank, [&](const base::Value& value) {
+      return value.is_string() && value.GetString() == id;
+    });
+  }
+  static void RememberBlankGroup(const std::string& id) {
+    if (IsBlankGroup(id)) return;
+    auto blank = g_browser_process->local_state()->GetList(kBlankWindowGroupsPref).Clone();
+    // Closed windows leave their ids behind; keep the most recent.
+    while (blank.size() >= 64) blank.erase(blank.begin());
+    blank.Append(id);
+    g_browser_process->local_state()->SetList(kBlankWindowGroupsPref, std::move(blank));
+  }
+
+  // An empty window of this profile and space, offset from this one. A blank
+  // one lists none of the profile's pins or Favorites. The caller adds a tab.
+  Impl* CreateEmptyWindow(bool blank = true) {
+    if (IsPrivate() || group_->closing) return nullptr;
+    auto* source = view_->browser();
+    BrowserWindowCreateParams params(source->GetProfile(), true);
+    params.should_trigger_session_restore = false;
+    params.initial_bounds = source->GetWindow()->GetBounds();
+    params.initial_bounds.Offset(32, 32);
+    auto* destination = CreateBrowserWindow(std::move(params));
+    if (!destination) return nullptr;
+    Impl* target = nullptr;
+    for (auto* host : Instances()) if (host->view_->browser() == destination) target = host;
+    if (!target) { destination->GetWindow()->Close(); return nullptr; }
+    target->active_space_ = active_space_;
+    target->group_->user_presented = true;
+    target->group_->blank = blank;
+    target->restored_group_attached_ = true;
+    if (blank) RememberBlankGroup(target->group_->id);
+    return target;
+  }
+
+  // File > New Blank Window: a blank window that opens on a new tab.
+  void OpenBlankWindow() {
+    Impl* target = CreateEmptyWindow();
+    if (!target) return;
+    auto* browser = target->view_->browser();
+    target->NavigateTo(GURL("about:blank"), true);
+    target->AdoptTabs();
+    browser->GetWindow()->Show();
+    browser->GetWindow()->Activate();
+    // Like New Window, it opens straight into the address composer.
+    ComposeNewTab(browser);
+  }
+
   // Move the real tab into an empty, independent browser of the same profile.
   // No startup/session tabs are copied into this window.
   void DetachTabToWindow(int index, std::optional<NSPoint> drop_point,
@@ -4853,18 +5025,9 @@ class SidebarMac::Impl : public TabStripModelObserver,
     AdoptTabs();
     auto* contents = tabs_->GetWebContentsAt(index);
     auto* source = view_->browser();
-    BrowserWindowCreateParams params(source->GetProfile(), true);
-    params.should_trigger_session_restore = false;
-    params.initial_bounds = source->GetWindow()->GetBounds();
-    params.initial_bounds.Offset(32, 32);
-    auto* destination = CreateBrowserWindow(std::move(params));
-    if (!destination) return;
-    Impl* target = nullptr;
-    for (auto* host : Instances()) if (host->view_->browser() == destination) target = host;
-    if (!target) { destination->GetWindow()->Close(); return; }
-    target->active_space_ = active_space_;
-    target->group_->user_presented = true;
-    target->restored_group_attached_ = true;
+    Impl* target = CreateEmptyWindow();
+    if (!target) return;
+    auto* destination = target->view_->browser();
 
     // Detaching one half leaves its partner in the original window. Even a
     // dragged pin/Favorite becomes an ordinary tab in the destination.
@@ -5418,6 +5581,9 @@ class SidebarMac::Impl : public TabStripModelObserver,
       int window_id;
       if (window && base::StringToInt(*window, &window_id))
         ClaimTab(window_id, message->FindInt("id").value_or(-1));
+      return;
+    } else if (*action == "newBlankWindow") {
+      OpenBlankWindow();
       return;
     } else if (*action == "detachTab" && tabs_->ContainsIndex(index)) {
       std::optional<NSPoint> point;

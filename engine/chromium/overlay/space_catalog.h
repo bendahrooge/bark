@@ -10,6 +10,9 @@ class PrefService;
 namespace bark {
 inline constexpr char kSpacesPref[] = "bark.spaces";
 inline constexpr char kWindowGroupsPref[] = "bark.window_groups";
+// Window groups opened blank: they list only their own tabs, not the pins
+// and Favorites that live in the profile's other windows.
+inline constexpr char kBlankWindowGroupsPref[] = "bark.blank_window_groups";
 class SpaceCatalog {
  public:
   explicit SpaceCatalog(PrefService* prefs) : prefs_(prefs) {}

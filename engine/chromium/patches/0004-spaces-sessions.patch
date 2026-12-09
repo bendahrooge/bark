@@ -64,13 +64,14 @@ diff --git a/chrome/browser/performance_manager/policies/background_tab_loading_
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -1781,6 +1781,10 @@ std::string GetCountry() {
+@@ -1781,6 +1781,11 @@ std::string GetCountry() {
  }
  
  void RegisterLocalState(PrefRegistrySimple* registry) {
 +#if BUILDFLAG(IS_MAC)
 +  registry->RegisterListPref("bark.spaces");
 +  registry->RegisterDictionaryPref("bark.window_groups");
++  registry->RegisterListPref("bark.blank_window_groups");
 +#endif
    // Call outs to individual subsystems that register Local State (browser-wide)
    // prefs en masse. See RegisterProfilePrefs for per-profile prefs. Please

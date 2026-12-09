@@ -1,0 +1,49 @@
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -616,7 +616,12 @@
+   source_set("unload_controller_impl") {
+     sources = [ "unload_controller.cc" ]
+     public_deps = [ ":unload_controller" ]
+-    deps = [
++    if (is_mac) {
++      deps = [ "//bark:browser_hooks" ]
++    } else {
++      deps = []
++    }
++    deps += [
+       ":browser_commands",
+       ":browser_live_tab_context",
+       ":browser_manager_service",
+diff --git a/chrome/browser/ui/unload_controller.cc b/chrome/browser/ui/unload_controller.cc
+--- a/chrome/browser/ui/unload_controller.cc
++++ b/chrome/browser/ui/unload_controller.cc
+@@ -6,6 +6,11 @@
+ 
+ #include <algorithm>
+ 
++#include "build/build_config.h"
++#if BUILDFLAG(IS_MAC)
++#include "bark/browser_hooks.h"
++#endif
++
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -184,6 +189,16 @@
+     return;
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Bark's pins and Favorites belong to every window of a profile. Hand them
++  // to another window before this one leaves the session. A window of only
++  // pins empties, and has then finished closing from within the hook.
++  bark::NotifyWindowClosing(browser_);
++  if (is_delete_scheduled_) {
++    return;
++  }
++#endif
++
+   // Don't use GetForProfileIfExisting here, we want to force creation of the
+   // session service so that user can restore what was open.
+   SessionServiceBase* service =

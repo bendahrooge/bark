@@ -213,6 +213,7 @@ if (is_mac) {
       "//chrome/browser/content_settings:content_settings_factory",
       "//chrome/browser/download",
       "//chrome/browser/favicon",
+      "//chrome/browser/lifetime",
       "//chrome/browser/history",
       "//chrome/browser/infobars",
       "//chrome/browser/permissions",

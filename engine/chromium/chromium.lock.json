@@ -22,7 +22,7 @@
     },
     {
       "file": "0004-spaces-sessions.patch",
-      "sha256": "b21aefe29c98a93d7f5a8c438816ccef0c82c5c77dbfd86e178e9c374fa51c98"
+      "sha256": "aea277e265f3cc08500b2579b4c8e72ecb425ef43db068539962cb77dfe0afd0"
     },
     {
       "file": "0005-tab-behavior.patch",
@@ -47,6 +47,14 @@
     {
       "file": "0010-remove-chrome-popups.patch",
       "sha256": "e6951c3fabfb4a566cb1fcae39bde4ae079be99c844023bc9e541c77ee451422"
+    },
+    {
+      "file": "0011-window-close-pins.patch",
+      "sha256": "2de9bb428daa9cf5c5a46e927d49ddbd5a260c2a4743f87d18d292d1c0c197f7"
+    },
+    {
+      "file": "0012-wheel-gesture-relatch.patch",
+      "sha256": "94f6551be9b5abda67044968083e5c594835cff5b6f2f0fb3009406bf8fa99b1"
     }
   ]
 }

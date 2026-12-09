@@ -86,6 +86,17 @@ inline bool ShowToast(BrowserWindowInterface* browser, const std::u16string& tex
   return ToastPresenter() && ToastPresenter()(browser, text);
 }
 
+// A window is closing on its own, after its pages agreed to close and before
+// its tabs leave the session. Bark moves its shared pins to another window.
+using WindowClosingHook = void (*)(BrowserWindowInterface*);
+inline WindowClosingHook& WindowClosing() {
+  static WindowClosingHook hook = nullptr;
+  return hook;
+}
+inline void NotifyWindowClosing(BrowserWindowInterface* browser) {
+  if (WindowClosing()) WindowClosing()(browser);
+}
+
 // Chromium has selected the tabbed window that will receive an external URL.
 using ExternalTabDestinationHook = void (*)(BrowserWindowInterface*);
 inline ExternalTabDestinationHook& ExternalTabDestination() {
