@@ -101,11 +101,6 @@ try {
   await delay(1000);
   await browser.close(); browser = null;
 
-  function bookmarks(directory) { return JSON.parse(fs.readFileSync(path.join(profile, directory, 'Bookmarks'))); }
-  const saved = bookmarks(personalProfile);
-  const imported = saved.roots.other.children.find(node => node.name === 'Imported bookmarks');
-  assert.equal(imported.children.find(node => node.name === 'Reading').children[0].children[0].url, base + '/article');
-  assert.equal(imported.children.find(node => node.name === 'Extensions to reinstall').children.length, 1);
   const query = `import sqlite3,json,sys\nc=sqlite3.connect(sys.argv[1])\nprint(json.dumps(c.execute('SELECT urls.url,COUNT(*) FROM visits JOIN urls ON visits.url=urls.id GROUP BY urls.url').fetchall()))`;
   function historyRows(directory) { return new Map(JSON.parse(execFileSync('python3', ['-c', query, path.join(profile, directory, 'History')], {encoding: 'utf8'}))); }
   assert.equal(historyRows(personalProfile).get(base + '/personal-history'), 1);
@@ -114,12 +109,43 @@ try {
   assert.equal(historyRows(workProfile).has(base + '/personal-history'), false);
 
   browser = launch('restart');
-  state = await waitFor(state => !!visible(state)?.spaces.some(space => space.id === 'source-work-space'), 'restart');
+  state = await waitFor(state => visible(state)?.activeSpaceId === 'source-research' &&
+    visible(state).spaces.some(space => space.id === 'source-work-space'), 'restore the selected space');
   await command('space', {windowId: visible(state).windowId, text: 'source-work-space'});
   state = await waitFor(state => visible(state)?.activeSpaceId === 'source-work-space' && visible(state).tabs.some(tab => tab.url === base + '/work'), 'pending tabs after restart');
   assert.equal(visible(state).profileId, workProfile);
   assert.equal(visible(state).tabs.filter(tab => tab.url === base + '/work').length, 1);
   await browser.close(); browser = null;
+
+  // Chromium can encrypt bookmarks on disk. Reopen the profile and read the
+  // persisted tree through the same API as the bookmarks manager.
+  browser = new Browser(profile, path.join(reports, 'bookmarks.log'), {
+    profileDirectory: personalProfile, loadFixture: false,
+  });
+  const {targetId} = await browser.send('Target.createTarget', {url: 'chrome://bookmarks/'});
+  const {sessionId} = await browser.send('Target.attachToTarget', {targetId, flatten: true});
+  for (let i = 0; i < 100; i++) {
+    const ready = await browser.send('Runtime.evaluate', {expression: "!!document.querySelector('bookmarks-app')"}, sessionId);
+    if (ready.result.value) break;
+    await delay(100);
+  }
+  const {result, exceptionDetails} = await browser.send('Runtime.evaluate', {
+    expression: `(async () => {
+      const {BookmarksApiProxyImpl, PermanentFolderType} = await import('chrome://bookmarks/bookmarks.js');
+      const nodes = await BookmarksApiProxyImpl.getInstance().getTree();
+      const other = Object.values(nodes).find(node => node.permanentFolderType === PermanentFolderType.kOther);
+      return {nodes, other};
+    })()`, awaitPromise: true, returnByValue: true,
+  }, sessionId);
+  assert.ifError(exceptionDetails);
+  const {nodes, other} = result.value;
+  const child = (parent, title) => parent.children.map(id => nodes[id]).find(node => node.title === title);
+  const imported = child(other, 'Imported bookmarks');
+  const nested = child(child(imported, 'Reading'), 'Nested');
+  assert.equal(child(nested, 'Saved article').url, base + '/article');
+  assert.equal(child(imported, 'Extensions to reinstall').children.length, 1);
+  await browser.close(); browser = null;
+
   fs.writeFileSync(path.join(reports, 'result.json'), JSON.stringify({passed: true, checks: [
     'Invalid requests do not change profiles or spaces',
     'Two source profiles import into isolated Bark profiles without opening sites',
