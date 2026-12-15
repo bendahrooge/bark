@@ -1541,7 +1541,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
           auto* session = SessionServiceFactory::GetForProfileIfExisting(host->view_->GetProfile());
           if (session && session->is_saving_enabled()) {
             host->DetachTabToWindow(host->FindTab(request.FindInt("id").value_or(-1)), std::nullopt,
-                base::BindOnce(&SessionServiceBase::ResetFromCurrentBrowsers, base::Unretained(session)));
+                base::BindOnce(&SessionServiceBase::ResetFromCurrentBrowsersForTesting,
+                               base::Unretained(session)));
           }
         }
         else if (*action == "testNewTab") {

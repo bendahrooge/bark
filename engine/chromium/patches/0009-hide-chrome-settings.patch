@@ -58,3 +58,26 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html.
          class="cr-nav-menu-item menu-item">
        <cr-icon icon="${this.getRouteIcon_(routes.AI)}"></cr-icon>
        <span class="menu-label">$i18n{aiPageTitle}</span>
+diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.ts
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
+@@ -82,7 +82,6 @@
+   protected accessor managementPageUrl_: string =
+       loadTimeData.getString('managementPageUrl');
+   protected accessor pageVisibility_: PageVisibility|undefined = pageVisibility;
+-  private readonly showAiPage_: boolean = loadTimeData.getBoolean('showAiPage');
+   private pathToActionMap_: Map<string, string>;
+
+   private metricsBrowserProxy_: MetricsBrowserProxy =
+@@ -124,11 +123,6 @@
+     return route?.getIcon() ?? '';
+   }
+
+-  protected showAiPageMenuItem_(): boolean {
+-    return this.showAiPage_ &&
+-        (!this.pageVisibility_ || this.pageVisibility_.ai !== false);
+-  }
+-
+   override currentRouteChanged(newRoute: Route) {
+     // Focus the initially selected path.
+     const anchors = this.shadowRoot.querySelectorAll('a');

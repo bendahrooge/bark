@@ -38,11 +38,11 @@
     },
     {
       "file": "0008-settings.patch",
-      "sha256": "9ac7564a8b49d8a67387fd4166ad1730580644bee086445405c709f4b67c01d6"
+      "sha256": "994d5ebd51e1099abeea98155856489f3a4283f7a1efbb93d80e2b51a35b684b"
     },
     {
       "file": "0009-hide-chrome-settings.patch",
-      "sha256": "16227725fa66aca2b1c6de98f461a84be2288d85008f47bc8c69f9e3a1b76d2b"
+      "sha256": "844b36af469b2254aea276fc960ef1edcf56b90ab4223b28e5138dab4c818252"
     },
     {
       "file": "0010-remove-chrome-popups.patch",

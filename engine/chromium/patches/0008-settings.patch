@@ -214,7 +214,48 @@ diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/c
 diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome/browser/resources/settings/about_page/about_page.ts
 --- a/chrome/browser/resources/settings/about_page/about_page.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.ts
-@@ -51,7 +51,7 @@
+@@ -20,24 +20,39 @@
+ import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
+ import {I18nMixinLit} from 'chrome://resources/cr_elements/i18n_mixin_lit.js';
+ import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
+-// <if expr="not is_chromeos">
++// <if expr="not is_chromeos and not is_macosx">
+ import {assert, assertNotReachedCase} from 'chrome://resources/js/assert.js';
+ // </if>
+ // <if expr="_google_chrome">
+ import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
+ // </if>
++// <if expr="not is_macosx">
+ import {sanitizeInnerHtml} from 'chrome://resources/js/parse_html_subset.js';
++// </if>
+ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++// <if expr="not is_macosx">
+ import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++// </if>
+
+ import {loadTimeData} from '../i18n_setup.js';
++// <if expr="is_macosx">
++import {RelaunchMixinLit} from '../relaunch_mixin_lit.js';
++// </if>
++// <if expr="not is_macosx">
+ import {RelaunchMixinLit, RestartType} from '../relaunch_mixin_lit.js';
++// </if>
+ import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
+
+ import {getCss} from './about_page.css.js';
+ import {getHtml} from './about_page.html.js';
++// <if expr="is_macosx">
++import type {AboutPageBrowserProxy} from './about_page_browser_proxy.js';
++import {AboutPageBrowserProxyImpl} from './about_page_browser_proxy.js';
++// </if>
++// <if expr="not is_macosx">
+ import type {AboutPageBrowserProxy, UpdateStatusChangedEvent} from './about_page_browser_proxy.js';
+ import {AboutPageBrowserProxyImpl, UpdateStatus} from './about_page_browser_proxy.js';
++// </if>
+ // clang-format off
+ // <if expr="_google_chrome and is_macosx">
+ import type {PromoteUpdaterStatus} from './about_page_browser_proxy.js';
+@@ -51,7 +66,7 @@
 
  export interface SettingsAboutPageElement {
    $: {
@@ -223,23 +264,53 @@ diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome
      deprecationWarning: HTMLElement,
      updateStatusMessage: HTMLElement,
      // </if>
-@@ -93,6 +93,10 @@
-       // </if>
- 
-       settingsRefresh2026Enabled_: {type: Boolean},
-+
-+      // <if expr="is_macosx">
-+      barkUpdatesAvailable_: {type: Boolean},
-+      // </if>
+@@ -78,14 +93,16 @@
 
-       // <if expr="_google_chrome">
-       feedbackAllowedPref_: {type: Object},
-@@ -139,6 +143,15 @@
+   static override get properties() {
+     return {
++      // <if expr="not is_macosx">
+       currentUpdateStatusEvent_: {type: Object},
++      // </if>
+       managedByIcon_: {type: String},
+
+       // <if expr="_google_chrome and is_macosx">
+       promoteUpdaterStatus_: {type: Object},
+       // </if>
+
+-      // <if expr="not is_chromeos">
++      // <if expr="not is_chromeos and not is_macosx">
+       obsoleteSystemInfo_: {type: Object},
+       showUpdateStatus_: {type: Boolean},
+       showButtonContainer_: {type: Boolean},
+@@ -100,11 +117,13 @@
+     };
+   }
+
++  // <if expr="not is_macosx">
+   private accessor currentUpdateStatusEvent_: UpdateStatusChangedEvent|null = {
+     message: '',
+     progress: 0,
+     status: UpdateStatus.DISABLED,
+   };
++  // </if>
+   protected readonly isManaged_: boolean = loadTimeData.getBoolean('isManaged');
+   protected accessor managedByIcon_: string =
+       loadTimeData.getString('managedByIcon');
+@@ -118,7 +137,7 @@
+   };
+   // </if>
+
+-  // <if expr="not is_chromeos">
++  // <if expr="not is_chromeos and not is_macosx">
+   protected accessor obsoleteSystemInfo_:
+       {obsolete: boolean, endOfLine: boolean} = {
+         obsolete: loadTimeData.getBoolean('aboutObsoleteNowOrSoon'),
+@@ -139,6 +158,15 @@
        loadTimeData.getBoolean('feedbackDisabledDialogEnabled');
    // </if>
- 
+
 +  // <if expr="is_macosx">
-+  protected accessor barkUpdatesAvailable_: boolean =
++  protected readonly barkUpdatesAvailable_: boolean =
 +      loadTimeData.getBoolean('barkUpdatesAvailable');
 +
 +  protected onBarkCheckForUpdatesClick_() {
@@ -249,19 +320,71 @@ diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome
 +
    private aboutBrowserProxy_: AboutPageBrowserProxy =
        AboutPageBrowserProxyImpl.getInstance();
- 
-@@ -201,7 +214,11 @@
-         'promotion-state-changed',
-         this.onPromoteUpdaterStatusChanged_.bind(this));
+
+@@ -147,7 +175,7 @@
+
+     this.aboutBrowserProxy_.pageReady();
+
+-    // <if expr="not is_chromeos">
++    // <if expr="not is_chromeos and not is_macosx">
+     this.startListening_();
      // </if>
-+    // Bark's explicit button opens Sparkle; loading Settings does not start
-+    // Chromium's unrelated updater or open an unsolicited native dialog.
-+    // <if expr="not is_macosx">
-     this.aboutBrowserProxy_.refreshUpdateStatus();
-+    // </if>
+
+@@ -158,7 +186,7 @@
+     // </if>
    }
- 
-   private onUpdateStatusChanged_(event: UpdateStatusChangedEvent) {
+
+-  // <if expr="not is_chromeos">
++  // <if expr="not is_chromeos and not is_macosx">
+   override willUpdate(changedProperties: PropertyValues<this>) {
+     super.willUpdate(changedProperties);
+
+@@ -192,7 +220,7 @@
+   }
+   // </if>
+
+-  // <if expr="not is_chromeos">
++  // <if expr="not is_chromeos and not is_macosx">
+   private startListening_() {
+     this.addWebUiListener(
+         'update-status-changed', this.onUpdateStatusChanged_.bind(this));
+@@ -237,7 +265,7 @@
+     this.aboutBrowserProxy_.openHelpPage();
+   }
+
+-  // <if expr="not is_chromeos">
++  // <if expr="not is_chromeos and not is_macosx">
+   protected onRelaunchClick_() {
+     this.performRestart(RestartType.RELAUNCH);
+   }
+@@ -329,8 +357,9 @@
+
+   // </if>
+
++  // <if expr="not is_macosx">
+   protected shouldShowThrobber_(): boolean {
+-    // <if expr="not is_chromeos">
++    // <if expr="not is_chromeos and not is_macosx">
+     if (this.obsoleteSystemInfo_.endOfLine) {
+       return false;
+     }
+@@ -360,6 +389,7 @@
+   private checkStatus_(status: UpdateStatus): boolean {
+     return this.currentUpdateStatusEvent_!.status === status;
+   }
++  // </if>
+
+   protected onManagementPageClick_() {
+     window.location.href = loadTimeData.getString('managementPageUrl');
+@@ -396,7 +426,7 @@
+   }
+   // </if>
+
+-  // <if expr="not is_chromeos">
++  // <if expr="not is_chromeos and not is_macosx">
+   protected shouldShowIcons_(): boolean {
+     if (this.obsoleteSystemInfo_.endOfLine) {
+       return true;
 diff --git a/chrome/browser/resources/settings/reset_page/reset_page.html.ts b/chrome/browser/resources/settings/reset_page/reset_page.html.ts
 --- a/chrome/browser/resources/settings/reset_page/reset_page.html.ts
 +++ b/chrome/browser/resources/settings/reset_page/reset_page.html.ts
