@@ -34,7 +34,7 @@
     },
     {
       "file": "0007-remove-chrome-nags.patch",
-      "sha256": "107e2b136aa902af3241280f9c83e63067a1c9f0609f3ab21b98e6318d4c84ea"
+      "sha256": "e695e54fbf85dd6b26c6832a2dd42b9d03f4951ddf9efc08ea4e3bfb02593b0e"
     },
     {
       "file": "0008-settings.patch",

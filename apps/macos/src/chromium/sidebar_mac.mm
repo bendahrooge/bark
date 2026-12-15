@@ -5984,7 +5984,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
       if (!path.empty()) webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_SETTINGS);
       return;  // Deleting this window's profile can destroy the sidebar.
     } else if (*action == "createProfile" && text && !text->empty() && text->size() <= 128) {
-      ProfileManager::CreateMultiProfileAsync(base::UTF8ToUTF16(*text), 0, false,
+      ProfileManager::CreateMultiProfileAsync(base::UTF8ToUTF16(*text),
+          profiles_->ChooseAvatarIconIndexForNewProfile(), false,
           base::BindOnce([](base::WeakPtr<Impl> self, Profile* profile) {
             if (!self || !profile) return;
             self->EnsureProfileSpaces();

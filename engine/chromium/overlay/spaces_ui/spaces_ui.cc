@@ -263,7 +263,8 @@ class SpacesHandler : public content::WebUIMessageHandler,
     auto values = Strings(args, 1);
     const std::string name = values ? CleanName((*values)[0]) : std::string();
     if (name.empty()) return;
-    ProfileManager::CreateMultiProfileAsync(base::UTF8ToUTF16(name), /*icon_index=*/0,
+    ProfileManager::CreateMultiProfileAsync(base::UTF8ToUTF16(name),
+        storage_->ChooseAvatarIconIndexForNewProfile(),
         /*is_hidden=*/false, base::BindOnce([](std::string name, Profile* profile) {
           if (!profile) return;
           // Every profile has a space. The sidebar would add one too; both

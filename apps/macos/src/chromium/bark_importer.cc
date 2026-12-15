@@ -190,7 +190,8 @@ class BarkImporter : public base::RefCounted<BarkImporter> {
         }
       }
     }
-    ProfileManager::CreateMultiProfileAsync(base::UTF8ToUTF16(*source.FindString("name")), 0, false,
+    ProfileManager::CreateMultiProfileAsync(base::UTF8ToUTF16(*source.FindString("name")),
+        manager->GetProfileAttributesStorage().ChooseAvatarIconIndexForNewProfile(), false,
         base::BindOnce(&BarkImporter::ProfileReady, this, true));
   }
   void ProfileReady(bool created, Profile* profile) {
