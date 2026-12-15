@@ -23,7 +23,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
  #include "base/apple/bridging.h"
  #include "base/apple/foundation_util.h"
  #include "base/apple/scoped_cftyperef.h"
-@@ -70,6 +72,7 @@
+@@ -69,6 +71,7 @@
  #include "chrome/browser/profiles/profile_observer.h"
  #include "chrome/browser/profiles/profiles_state.h"
  #include "chrome/browser/sessions/session_restore.h"
@@ -31,7 +31,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
  #include "chrome/browser/sessions/session_service.h"
  #include "chrome/browser/sessions/session_service_factory.h"
  #include "chrome/browser/sessions/tab_restore_service_factory.h"
-@@ -557,6 +560,8 @@ - (void)profileWasRemoved:(const base::FilePath&)profilePath
+@@ -547,6 +550,8 @@
  // once after startup has completed. It opens the tabs in |_startupTabs|, and
  // clears |_startupTabs|.
  - (void)openStartupUrls;
@@ -40,7 +40,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
  
  // Opens a tab for each StartupTab in |tabs|. If there is exactly one tab open
  // before this method is called, and that tab is the NTP, then this method
-@@ -597,7 +602,8 @@ - (void)onVerticalTabStripModeChanged:
+@@ -591,7 +596,8 @@
  
  class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
                                       public ProfileManagerObserver,
@@ -50,7 +50,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
   public:
    AppControllerProfileObserver(
        ProfileManager* profile_manager, AppController* app_controller)
-@@ -605,6 +611,7 @@ - (void)onVerticalTabStripModeChanged:
+@@ -599,6 +605,7 @@
          app_controller_(app_controller) {
      CHECK(profile_manager_, base::NotFatalUntil::M163);
      CHECK(app_controller_, base::NotFatalUntil::M163);
@@ -58,7 +58,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
      // Listen to ProfileObserver and ProfileManagerObserver.
      profile_manager_observer_.Observe(profile_manager_.get());
      for (Profile* profile : profile_manager_->GetLoadedProfiles()) {
-@@ -622,7 +629,13 @@ - (void)onVerticalTabStripModeChanged:
+@@ -616,7 +623,13 @@
    AppControllerProfileObserver& operator=(const AppControllerProfileObserver&) =
        delete;
  
@@ -73,7 +73,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
  
   private:
    // ProfileAttributesStorage::Observer implementation:
-@@ -719,6 +732,10 @@ @implementation AppController {
+@@ -713,6 +726,10 @@
    // |_startupTabs| so that they can go in the first browser window/tab.
    StartupTabs _startupTabs;
    BOOL _startupComplete;
@@ -82,9 +82,9 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
 +  base::OnceClosure _deferredStartupWindow;
 +  BOOL _waitingForLaunchEvent;
  
-   // Outlets for testing close tab/window menu items.
-   NSMenuItem* __strong _cmdWMenuItemForTesting;
-@@ -809,6 +826,8 @@ + (AppController*)sharedController {
+   // Deferred `NSApplicationDidFinishLaunchingNotification` received while the
+   // Enterprise startup dialog was showing.
+@@ -807,6 +824,8 @@
  
  - (instancetype)init {
    if (self = [super init]) {
@@ -93,7 +93,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
      // -[NSMenu cr_menuItemForKeyEquivalentEvent:] lives in /content, but
      // we need to execute special update code before the search begins.
      // Setting this block gives us the hook we need.
-@@ -1010,43 +1029,10 @@ - (void)allowApplicationToTerminate {
+@@ -1006,43 +1025,10 @@
  }
  
  - (ConfirmQuitResult)confirmQuitIfNeeded {
@@ -141,7 +141,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
  }
  
  // Handles the NSApplicationWillTerminateNotification notification. (Note to
-@@ -1251,10 +1237,55 @@ - (void)setUpdateCheckInterval {
+@@ -1247,10 +1233,55 @@
  #endif
  }
  
@@ -200,7 +200,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
  }
  
  - (void)openStartupTabsReplacingNTP:(StartupTabs)tabs {
-@@ -1262,10 +1293,11 @@ - (void)openStartupTabsReplacingNTP:(StartupTabs)tabs {
+@@ -1258,10 +1289,11 @@
      return;
    }
  
@@ -213,7 +213,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
      return;
    }
  
-@@ -1340,6 +1372,20 @@ - (void)applicationDidFinishLaunching:(NSNotification*)notify {
+@@ -1343,6 +1375,20 @@
    // Makes "Services" menu items available.
    [self registerServicesMenuTypesTo:[notify object]];
  
@@ -234,7 +234,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
    _startupComplete = YES;
  
    if (base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kKioskMode))
-@@ -2657,7 +2703,7 @@ void UpdateProfileInUse(Profile* profile) {
+@@ -2678,7 +2724,7 @@
    [AppController.sharedController setLastProfile:profile];
  }
  
@@ -243,7 +243,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
                                           Profile* profile) {
    if (!profile)
      return;  // No suitable profile to open the URLs, do nothing.
-@@ -2670,6 +2716,14 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
+@@ -2691,6 +2737,14 @@
    // window, not in PWA/app windows which cannot accept new tabs.
    BrowserWindowInterface* browser =
        ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
@@ -258,7 +258,7 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
    int startupIndex = TabStripModel::kNoTab;
    content::WebContents* startupContent = nullptr;
    if (browser && browser->GetTabStripModel()->count() == 1) {
-@@ -2747,6 +2801,10 @@ void OnProfileLoaded(base::OnceCallback<void(Profile*)> callback,
+@@ -2770,6 +2824,10 @@
  
  }  // namespace
  

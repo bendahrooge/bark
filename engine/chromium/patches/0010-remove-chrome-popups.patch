@@ -134,15 +134,15 @@ diff --git a/chrome/browser/ui/toasts/toast_controller.cc b/chrome/browser/ui/to
 diff --git a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
 --- a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
 +++ b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
-@@ -11,6 +11,7 @@ DEFINE_USER_DATA(DownloadToolbarUIController);
+@@ -11,6 +11,7 @@
  #include <optional>
  #include <string>
  
 +#include "base/command_line.h"
  #include "base/functional/bind.h"
+ #include "base/i18n/rtl.h"
  #include "base/location.h"
- #include "base/memory/raw_ptr.h"
-@@ -286,6 +287,13 @@ void DownloadToolbarUIController::OpenSecuritySubpage(
+@@ -307,6 +308,13 @@
  // we do not show the partial view. If the partial view is already showing,
  // there is nothing to do here, the controller should update the partial view.
  void DownloadToolbarUIController::ShowDetails() {
@@ -156,7 +156,7 @@ diff --git a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_control
    if (bubble_delegate_ || pending_bubble_) {
      return;
    }
-@@ -503,6 +511,12 @@ void DownloadToolbarUIController::ShowPendingDownloadStartedAnimation() {
+@@ -524,6 +532,12 @@
    }
    CHECK(show_download_started_animation_);
    has_pending_download_started_animation_ = false;

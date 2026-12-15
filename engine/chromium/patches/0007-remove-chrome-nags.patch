@@ -1,7 +1,7 @@
 diff --git a/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.cc b/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.cc
 --- a/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.cc
 +++ b/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.cc
-@@ -19,9 +19,6 @@
+@@ -21,9 +21,6 @@
  #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/interaction/browser_elements.h"
@@ -11,7 +11,7 @@ diff --git a/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/views/user_education/impl/browser_user_education_context.h"
  #include "chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.h"
-@@ -47,14 +44,12 @@
+@@ -50,32 +47,15 @@
  #include "components/user_education/common/user_education_metadata.h"
  #include "components/user_education/common/user_education_storage_service.h"
  #include "content/public/test/browser_test.h"
@@ -26,7 +26,25 @@ diff --git a/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.
  #include "ui/base/l10n/l10n_util.h"
  #include "ui/native_theme/mock_os_settings_provider.h"
  #include "url/gurl.h"
-@@ -78,8 +73,6 @@ const InteractiveBrowserTestApi::DeepQuery kPathToDismissOption = {
+-
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+-#include "chrome/browser/browser_process.h"
+-#include "chrome/browser/global_features.h"
+-#include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_controller.h"
+-#include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.h"
+-#include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_ui_manager.h"
+-#include "chrome/browser/ui/omnibox/omnibox_next_features.h"
+-#endif
+-
+-#if BUILDFLAG(IS_WIN)
+-#include "base/base_paths_win.h"
+-#include "base/files/scoped_temp_dir.h"
+-#include "base/test/scoped_path_override.h"
+-#endif
+
+ namespace {
+
+@@ -95,8 +75,6 @@
  constexpr char kPromoTextId[] = "#bodyText";
  constexpr char kPromoIconId[] = "#bodyIcon";
  constexpr char kSignInIconName[] = "account-circle-custom";
@@ -35,15 +53,15 @@ diff --git a/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.
  const std::u16string kShortPromoText = u"Short promo text";
  const std::u16string kLongPromoText =
      u"This is a long promo text string that should cause the promo to grow "
-@@ -88,7 +81,6 @@ const std::u16string kLongPromoText =
+@@ -105,7 +83,6 @@
  constexpr std::string_view kNtpURL = chrome::kChromeUINewTabURL;
  
  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kNtpElementId);
 -DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBrowser2NtpElementId);
  DEFINE_LOCAL_CUSTOM_ELEMENT_EVENT_TYPE(kTestPromoShownEvent);
  DEFINE_LOCAL_CUSTOM_ELEMENT_EVENT_TYPE(kTestPromoClickedEvent);
- DEFINE_LOCAL_CUSTOM_ELEMENT_EVENT_TYPE(kMetricsRecordedEvent);
-@@ -119,9 +111,6 @@ struct NtpPromoUiTestParams {
+
+@@ -135,9 +112,6 @@
    }
  };
  
@@ -53,10 +71,12 @@ diff --git a/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.
  }  // namespace
  
  class NtpPromoUiTest
-@@ -141,22 +130,6 @@ class NtpPromoUiTest
+@@ -155,22 +129,6 @@
+         UserEducationServiceFactory::GetForBrowserContext(
+             browser()->GetProfile());
      service->ntp_promo_registry()->ClearPromosForTesting();
-   }
- 
+-  }
+-
 -  // Removes all promos except the specified ID. This is an easy way to test
 -  // individual promo functionality, as opposed to trying to target a specific
 -  // promo on-screen (which may not even be shown due to promo-count limits).
@@ -71,26 +91,24 @@ diff --git a/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.
 -        service->ntp_promo_registry()->ClearPromoForTesting(id);
 -      }
 -    }
--  }
--
-   void RegisterTestPromo(const user_education::NtpPromoIdentifier& id,
-                          Eligibility eligibility,
-                          int text_id) {
-@@ -244,13 +217,6 @@ class NtpPromoUiTest
-     return steps;
    }
  
+   void RegisterTestPromo(const user_education::NtpPromoIdentifier& id,
+@@ -255,13 +213,6 @@
+         }));
+     AddDescriptionPrefix(steps, __func__);
+     return steps;
+-  }
+-
 -  // Ensures that a single tab is open, ie. no second tab has spawned.
 -  auto CheckOneTabOpen() {
 -    return Check([this]() -> bool {
 -      return browser()->tab_strip_model()->count() == 1;
 -    });
--  }
--
+   }
+
   private:
-   void OnTestPromoShown() {
-     BrowserElements::From(browser())->NotifyEvent(kBrowserViewElementId,
-@@ -354,86 +320,12 @@ IN_PROC_BROWSER_TEST_F(NtpPromoWithModuleUiTest, ModuleDisabled) {
+@@ -367,145 +318,14 @@
                    CheckShowMetrics(ShowNtpPromosResult::kShown));
  }
  
@@ -134,6 +152,65 @@ diff --git a/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.
 -  // TODO(https://crbug.com/433607240): Check model, histograms.
 -}
 -
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+-class NtpOmniboxEverywherePromoUiTest : public NtpPromoUiTest {
+- public:
+-  NtpOmniboxEverywherePromoUiTest() {
+-    feature_list_.InitAndEnableFeature(omnibox::kOmniboxEverywhere);
+-  }
+-
+-  void SetUp() override {
+-#if BUILDFLAG(IS_WIN)
+-    ASSERT_TRUE(temp_start_menu_dir_.CreateUniqueTempDir());
+-    start_menu_override_.emplace(base::DIR_START_MENU,
+-                                 temp_start_menu_dir_.GetPath());
+-#endif
+-    NtpPromoUiTest::SetUp();
+-  }
+-
+-  void TearDownOnMainThread() override {
+-    if (g_browser_process && g_browser_process->GetFeatures()) {
+-      if (auto* controller = g_browser_process->GetFeatures()
+-                                 ->omnibox_everywhere_controller()) {
+-        controller->ShutdownForProfile(browser()->GetProfile());
+-        controller->ExitBackgroundMode();
+-      }
+-    }
+-    NtpPromoUiTest::TearDownOnMainThread();
+-  }
+-
+- private:
+-  base::test::ScopedFeatureList feature_list_;
+-#if BUILDFLAG(IS_WIN)
+-  base::ScopedTempDir temp_start_menu_dir_;
+-  std::optional<base::ScopedPathOverride> start_menu_override_;
+-#endif
+-};
+-
+-IN_PROC_BROWSER_TEST_F(NtpOmniboxEverywherePromoUiTest,
+-                       OmniboxEverywherePromoAppearsAndIsClickable) {
+-  constexpr char kOmniboxEverywhereIconName[] = "search-spark-custom";
+-  ClearRegisteredPromosExcept(kNtpOmniboxEverywherePromoId);
+-  RunTestSequence(
+-      InstrumentTab(kNtpElementId),
+-      NavigateWebContents(kNtpElementId, GURL(kNtpURL)),
+-      WaitForPromoVisible(kOmniboxEverywhereIconName), ClickPromo(),
+-      InAnyContext(WaitForShow(omnibox_everywhere::OmniboxEverywhereUIManager::
+-                                   kOmniboxEverywhereElementId)));
+-}
+-
+-IN_PROC_BROWSER_TEST_F(NtpOmniboxEverywherePromoUiTest,
+-                       OmniboxEverywherePromoHiddenWhenAlreadyUsed) {
+-  ClearRegisteredPromosExcept(kNtpOmniboxEverywherePromoId);
+-  browser()->GetProfile()->GetPrefs()->SetBoolean(
+-      omnibox_everywhere::prefs::kNtpPromoCompleted, true);
+-  RunTestSequence(InstrumentTab(kNtpElementId),
+-                  NavigateWebContents(kNtpElementId, GURL(kNtpURL)),
+-                  CheckShowMetrics(ShowNtpPromosResult::kNotShownNoPromos),
+-                  EnsureNotPresent(kNtpElementId, kPathToPromo));
+-}
+-#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+-
 -// Regression test for crbug.com/485875459. With a second browser window open,
 -// ensure that a second-window promo click opens the customization side panel
 -// in the correct window. This test fails without the associated fix.
@@ -174,12 +251,14 @@ diff --git a/chrome/browser/new_tab_page/ntp_promo/ntp_promo_interactive_uitest.
 -        return !SidePanelUI::From(browser())->IsSidePanelEntryShowing(
 -            SidePanelEntryKey(SidePanelEntryId::kCustomizeChrome));
 -      }));
-+IN_PROC_BROWSER_TEST_F(NtpPromoUiTest, BarkOmitsCustomizationAndExtensionsPromos) {
++IN_PROC_BROWSER_TEST_F(NtpPromoUiTest, BarkOmitsBrowserPromos) {
 +  auto* registry = UserEducationServiceFactory::GetForBrowserContext(
 +                       browser()->GetProfile())
 +                       ->ntp_promo_registry();
 +  EXPECT_FALSE(registry->GetNtpPromoSpecification(kNtpCustomizationPromoId));
 +  EXPECT_FALSE(registry->GetNtpPromoSpecification(kNtpExtensionsPromoId));
++  EXPECT_FALSE(
++      registry->GetNtpPromoSpecification(kNtpOmniboxEverywherePromoId));
  }
  
  class NtpPromoVisualUiTest
@@ -377,11 +456,13 @@ diff --git a/chrome/browser/ui/views/session_restore_infobar/session_restore_inf
 diff --git a/chrome/browser/ui/views/user_education/browser_ntp_promos.cc b/chrome/browser/ui/views/user_education/browser_ntp_promos.cc
 --- a/chrome/browser/ui/views/user_education/browser_ntp_promos.cc
 +++ b/chrome/browser/ui/views/user_education/browser_ntp_promos.cc
-@@ -4,152 +4,6 @@
+@@ -4,217 +4,6 @@
  
  #include "chrome/browser/ui/views/user_education/browser_ntp_promos.h"
  
 -#include "base/functional/callback_helpers.h"
+-#include "chrome/browser/browser_process.h"
+-#include "chrome/browser/global_features.h"
 -#include "chrome/browser/profiles/profile.h"
 -#include "chrome/browser/search/background/ntp_custom_background_service.h"
 -#include "chrome/browser/search/background/ntp_custom_background_service_factory.h"
@@ -396,6 +477,10 @@ diff --git a/chrome/browser/ui/views/user_education/browser_ntp_promos.cc b/chro
 -#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 -#include "chrome/browser/ui/navigator/browser_navigator.h"
 -#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+-#include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_controller.h"
+-#include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.h"
+-#include "chrome/browser/ui/omnibox/omnibox_everywhere_service_factory.h"
+-#include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 -#include "chrome/browser/ui/side_panel/side_panel_action_callback.h"
 -#include "chrome/browser/ui/views/frame/browser_view.h"
 -#include "chrome/browser/ui/views/user_education/impl/browser_user_education_context.h"
@@ -412,8 +497,10 @@ diff --git a/chrome/browser/ui/views/user_education/browser_ntp_promos.cc b/chro
 -#include "extensions/browser/extension_util.h"
 -#include "extensions/common/extension_urls.h"
 -#include "ui/actions/actions.h"
+-#include "ui/base/base_window.h"
 -#include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 -#include "ui/base/page_transition_types.h"
+-#include "ui/gfx/native_ui_types.h"
 -
 -using user_education::NtpPromoContent;
 -using user_education::NtpPromoSpecification;
@@ -426,7 +513,9 @@ diff --git a/chrome/browser/ui/views/user_education/browser_ntp_promos.cc b/chro
 -  return context->AsA<BrowserUserEducationContext>()
 -      ->GetBrowserView()
 -      .GetProfile();
--}
++void MaybeRegisterNtpPromos(user_education::NtpPromoRegistry& registry) {
++  // Bark exposes Space themes and extensions through its own menus.
+ }
 -
 -NtpPromoSpecification::Eligibility CheckExtensionsPromoEligibility(
 -    ContextPtr context) {
@@ -489,9 +578,51 @@ diff --git a/chrome/browser/ui/views/user_education/browser_ntp_promos.cc b/chro
 -              .Build());
 -}
 -
+-NtpPromoSpecification::Eligibility CheckOmniboxEverywherePromoEligibility(
+-    ContextPtr context) {
+-  if (!g_browser_process || !g_browser_process->GetFeatures() ||
+-      !g_browser_process->GetFeatures()->omnibox_everywhere_controller()) {
+-    return NtpPromoSpecification::Eligibility::kIneligible;
+-  }
+-  auto* profile = GetProfile(context);
+-  if (!omnibox::IsOmniboxEverywhereEnabled(profile) ||
+-      !omnibox::kOmniboxEverywhereNtpPromoParam.Get() ||
+-      !OmniboxEverywhereServiceFactory::GetForProfile(profile) ||
+-      !profile->GetPrefs() ||
+-      !profile->GetPrefs()->FindPreference(
+-          omnibox_everywhere::prefs::kNtpPromoCompleted)) {
+-    return NtpPromoSpecification::Eligibility::kIneligible;
+-  }
+-  return profile->GetPrefs()->GetBoolean(
+-             omnibox_everywhere::prefs::kNtpPromoCompleted)
+-             ? NtpPromoSpecification::Eligibility::kCompleted
+-             : NtpPromoSpecification::Eligibility::kEligible;
+-}
+-
+-void InvokeOmniboxEverywherePromo(ContextPtr context) {
+-  BrowserWindowInterface* bwi =
+-      context->AsA<BrowserUserEducationContext>()->GetBrowser();
+-  if (!bwi) {
+-    return;
+-  }
+-  if (!g_browser_process || !g_browser_process->GetFeatures()) {
+-    return;
+-  }
+-  auto* controller =
+-      g_browser_process->GetFeatures()->omnibox_everywhere_controller();
+-  if (!controller) {
+-    return;
+-  }
+-  gfx::NativeWindow native_window = bwi->GetWindow()
+-                                        ? bwi->GetWindow()->GetNativeWindow()
+-                                        : gfx::NativeWindow();
+-  controller->OnInvoke(omnibox_everywhere::InvocationSource::kNtpPromo,
+-                       bwi->GetProfile(), native_window);
+-}
+-
 -}  // namespace
 -
- void MaybeRegisterNtpPromos(user_education::NtpPromoRegistry& registry) {
+-void MaybeRegisterNtpPromos(user_education::NtpPromoRegistry& registry) {
 -  if (registry.AreAnyPromosRegistered()) {
 -    return;
 -  }
@@ -529,8 +660,22 @@ diff --git a/chrome/browser/ui/views/user_education/browser_ntp_promos.cc b/chro
 -      user_education::Metadata(
 -          141, "cjgrant@google.com",
 -          "Promotes Chrome extensions on the New Tab Page")));
-+  // Bark exposes Space themes and extensions through its own menus.
- }
+-
+-  registry.AddPromo(NtpPromoSpecification(
+-      kNtpOmniboxEverywherePromoId,
+-      NtpPromoContent("search-spark-custom", IDS_NTP_OMNIBOX_EVERYWHERE_PROMO,
+-                      IDS_NTP_OMNIBOX_EVERYWHERE_PROMO),
+-      base::BindRepeating(&CheckOmniboxEverywherePromoEligibility),
+-      /*show_callback=*/base::DoNothing(),
+-      base::BindRepeating(&InvokeOmniboxEverywherePromo),
+-      /*show_after=*/{},
+-      user_education::Metadata(
+-          155, "samiraarabgol@google.com, chrome-sis-eng@google.com",
+-          "Promotes Omnibox Everywhere on the New Tab Page",
+-          /*required_features=*/{&omnibox::kOmniboxEverywhere},
+-          {user_education::Metadata::Platforms::kWindows,
+-           user_education::Metadata::Platforms::kMac})));
+-}
 diff --git a/chrome/browser/ui/views/user_education/browser_user_education_service.cc b/chrome/browser/ui/views/user_education/browser_user_education_service.cc
 --- a/chrome/browser/ui/views/user_education/browser_user_education_service.cc
 +++ b/chrome/browser/ui/views/user_education/browser_user_education_service.cc
@@ -579,7 +724,7 @@ diff --git a/chrome/browser/ui/views/user_education/browser_user_education_servi
 diff --git a/testing/variations/fieldtrial_testing_config.json b/testing/variations/fieldtrial_testing_config.json
 --- a/testing/variations/fieldtrial_testing_config.json
 +++ b/testing/variations/fieldtrial_testing_config.json
-@@ -4964,27 +4964,6 @@
+@@ -5311,27 +5311,6 @@
              ]
          }
      ],
@@ -604,13 +749,18 @@ diff --git a/testing/variations/fieldtrial_testing_config.json b/testing/variati
 -            ]
 -        }
 -    ],
-     "ChromnientUpdatedClientContext": [
+     "ClampAutoScaling": [
          {
              "platforms": [
-@@ -13689,23 +13668,6 @@
-             ]
-         }
-     ],
+@@ -14394,23 +14373,6 @@
+                     "name": "Enabled",
+                     "enable_features": [
+                         "OmniboxEarlyInflation"
+-                    ]
+-                }
+-            ]
+-        }
+-    ],
 -    "OmniboxEverywhere": [
 -        {
 -            "platforms": [
@@ -623,11 +773,6 @@ diff --git a/testing/variations/fieldtrial_testing_config.json b/testing/variati
 -                    "enable_features": [
 -                        "IPH_OmniboxEverywhereLensPromo",
 -                        "OmniboxEverywhere"
--                    ]
--                }
--            ]
--        }
--    ],
-     "OmniboxFuseboxAsyncInflation": [
-         {
-             "platforms": [
+                     ]
+                 }
+             ]

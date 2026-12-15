@@ -176,12 +176,16 @@ diff --git a/chrome/browser/profiles/profile_attributes_storage.cc b/chrome/brow
 diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/chrome/browser/resources/settings/about_page/about_page.html.ts
 --- a/chrome/browser/resources/settings/about_page/about_page.html.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
-@@ -18,6 +18,23 @@ export function getHtml(this: SettingsAboutPageElement) {
-         alt="$i18n{aboutProductLogoAlt}" role="presentation">
-     <div class="product-title">$i18n{aboutProductTitle}</div>
-   </div>
+@@ -25,8 +25,26 @@
+     </div>
+   ` : ''}
+   <div
 +<if expr="is_macosx">
-+  <div class="cr-row two-line" id="barkUpdates">
++      id="barkUpdates"
++</if>
+       class="cr-row two-line ${
+           this.settingsRefresh2026Enabled_ ? 'first' : ''}">
++<if expr="is_macosx">
 +    <div class="flex cr-padded-text">
 +      <div id="barkReleaseVersion">$i18n{barkReleaseVersion}</div>
 +      <div class="secondary" id="barkEngineVersion">$i18n{barkEngineVersion}</div>
@@ -194,45 +198,44 @@ diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/c
 +        @click="${this.onBarkCheckForUpdatesClick_}">
 +      Check for Updates
 +    </cr-button>
-+  </div>
 +</if>
 +<if expr="not is_macosx">
-   <div class="cr-row two-line">
-     <!-- Set the icon from the iconset (when it's obsolete/EOL and
-       when update is done) or set the src (when it's updating). -->
-@@ -63,6 +80,7 @@ export function getHtml(this: SettingsAboutPageElement) {
+ <if expr="not is_chromeos">
+     ${this.settingsRefresh2026Enabled_ ? html`
+       <img id="throbber" src="chrome://resources/images/throbber_small.svg"
+@@ -85,6 +103,7 @@
+       </cr-button>
      </span>
  </if>
-   </div>
 +</if>
- <if expr="_google_chrome and is_macosx">
-   ${!this.promoteUpdaterStatus_.hidden ? html`
-     <div id="promoteUpdater" class="cr-row ${this.getPromoteUpdaterClass_()}"
+   </div>
+   ${!this.settingsRefresh2026Enabled_ ? getActionRowsHtml.bind(this)() : ''}
+ </settings-section>
 diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome/browser/resources/settings/about_page/about_page.ts
 --- a/chrome/browser/resources/settings/about_page/about_page.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.ts
-@@ -50,7 +50,7 @@ export const ABOUT_PAGE_PRIVACY_POLICY_URL: string =
+@@ -51,7 +51,7 @@
+
  export interface SettingsAboutPageElement {
    $: {
-     productLogo: HTMLImageElement,
 -    // <if expr="not is_chromeos">
 +    // <if expr="not is_chromeos and not is_macosx">
      deprecationWarning: HTMLElement,
      updateStatusMessage: HTMLElement,
      // </if>
-@@ -92,6 +92,10 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
-       showRelaunch_: {type: Boolean},
+@@ -93,6 +93,10 @@
        // </if>
  
+       settingsRefresh2026Enabled_: {type: Boolean},
++
 +      // <if expr="is_macosx">
 +      barkUpdatesAvailable_: {type: Boolean},
 +      // </if>
-+
+
        // <if expr="_google_chrome">
        feedbackAllowedPref_: {type: Object},
-       // </if>
-@@ -132,6 +136,15 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
-       chrome.settingsPrivate.PrefObject<boolean>|undefined;
+@@ -139,6 +143,15 @@
+       loadTimeData.getBoolean('feedbackDisabledDialogEnabled');
    // </if>
  
 +  // <if expr="is_macosx">
@@ -247,7 +250,7 @@ diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome
    private aboutBrowserProxy_: AboutPageBrowserProxy =
        AboutPageBrowserProxyImpl.getInstance();
  
-@@ -192,7 +205,11 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+@@ -201,7 +214,11 @@
          'promotion-state-changed',
          this.onPromoteUpdaterStatusChanged_.bind(this));
      // </if>
@@ -293,46 +296,44 @@ diff --git a/chrome/browser/resources/settings/reset_page/reset_page.ts b/chrome
 diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
-@@ -9,7 +9,8 @@ import type {SettingsMenuElement} from './settings_menu.js';
- export function getHtml(this: SettingsMenuElement) {
+@@ -12,7 +12,7 @@
    return html`<!--_html_template_start_-->
  <div role="navigation">
--  <cr-menu-selector id="menu" selectable="a:not(#extensionsLink)"
-+  <cr-menu-selector id="menu"
-+      selectable="a:not(#extensionsLink):not(#barkSpacesLink)"
+   <cr-menu-selector id="menu"
+-      selectable="a:not(#extensionsLink):not(#managementIcon)"
++      selectable="a:not(#extensionsLink):not(#managementIcon):not(#barkSpacesLink)"
        attr-for-selected="href" @iron-activate="${this.onIronActivate_}"
        @click="${this.onLinkClick_}" selected-attribute="selected">
      ${this.settingsRefresh2026Enabled_ ? html`
-@@ -35,6 +36,19 @@ export function getHtml(this: SettingsMenuElement) {
+@@ -33,6 +33,19 @@
          <cr-ripple></cr-ripple>
        </a>
      `}
-+    <a role="menuitem" id="barkSpacesLink" class="cr-nav-menu-item"
++    <a role="menuitem" id="barkSpacesLink" class="cr-nav-menu-item menu-item"
 +        href="chrome://spaces">
-+      <cr-icon icon="settings:dashboard"></cr-icon>
++      <cr-icon icon="settings20:dashboard"></cr-icon>
 +      <span class="menu-label">Spaces &amp; profiles</span>
 +      <cr-ripple></cr-ripple>
 +    </a>
 +    <a role="menuitem" id="barkImportLink" href="/importData"
 +        ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.people)}"
-+        class="cr-nav-menu-item">
-+      <cr-icon icon="settings:file-save"></cr-icon>
++        class="cr-nav-menu-item menu-item">
++      <cr-icon icon="settings20:download"></cr-icon>
 +      <span class="menu-label">$i18n{importTitle}</span>
 +      <cr-ripple></cr-ripple>
 +    </a>
      <a role="menuitem" id="autofill" href="/autofill"
-         @click="${this.onAutofillClick_}" class="cr-nav-menu-item" ?hidden="${
-             this.shouldHideMenuItem_(this.pageVisibility_?.yourSavedInfo)}">
+         @click="${this.onAutofillClick_}" class="cr-nav-menu-item menu-item"
+         ?hidden="${
 diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.ts
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
-@@ -145,7 +145,8 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
-    * accessibility purposes, taps are handled separately.
+@@ -159,7 +159,7 @@
     */
    protected onLinkClick_(event: Event) {
--    if ((event.target as HTMLElement).matches('a:not(#extensionsLink)')) {
-+    if ((event.target as HTMLElement)
-+            .matches('a:not(#extensionsLink):not(#barkSpacesLink)')) {
+     if ((event.target as HTMLElement)
+-            .matches('a:not(#extensionsLink):not(#managementIcon)')) {
++            .matches('a:not(#extensionsLink):not(#managementIcon):not(#barkSpacesLink)')) {
        event.preventDefault();
      }
    }
@@ -375,9 +376,9 @@ diff --git a/chrome/browser/ui/chrome_pages.cc b/chrome/browser/ui/chrome_pages.
 diff --git a/chrome/browser/ui/webui/BUILD.gn b/chrome/browser/ui/webui/BUILD.gn
 --- a/chrome/browser/ui/webui/BUILD.gn
 +++ b/chrome/browser/ui/webui/BUILD.gn
-@@ -100,6 +100,9 @@ source_set("configs") {
-     "//ui/webui:buildflags",
-   ]
+@@ -108,6 +108,9 @@
+     deps += [ "//components/bidi_mapper/host" ]
+   }
  
 +  # Bark: chrome://spaces.
 +  deps += [ "//bark:spaces_ui" ]
@@ -487,7 +488,7 @@ diff --git a/chrome/browser/ui/webui/settings/about_handler.h b/chrome/browser/u
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -18,6 +18,11 @@
+@@ -20,6 +20,11 @@
  #include "base/strings/utf_string_conversions.h"
  #include "build/branding_buildflags.h"
  #include "build/build_config.h"
@@ -497,9 +498,9 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
 +#include "base/version_info/version_info.h"
 +#endif
  #include "build/buildflag.h"
- #include "chrome/browser/autofill/personal_data_manager_factory.h"
  #include "chrome/browser/browser_process.h"
-@@ -366,6 +371,18 @@ void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
+ #include "chrome/browser/browser_process_platform_part.h"
+@@ -353,6 +358,18 @@
    std::u16string browser_version = VersionUI::GetAnnotatedVersionStringForUi();
  
    html_source->AddString("aboutBrowserVersion", browser_version);

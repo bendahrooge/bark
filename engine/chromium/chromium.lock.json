@@ -2,51 +2,51 @@
   "schema": 1,
   "channel": "Stable",
   "reference_platform": "Mac",
-  "version": "159.0.8154.59",
-  "revision": "feb46ee808abee961e9321277b70b55697d3f8ad",
+  "version": "160.0.8195.19",
+  "revision": "5a8465c2f0d8a642643ed08b19b7070c354b5cad",
   "depot_tools_revision": "c4cdaeebba9b9ed92d041997317ffdbd042158ac",
   "upstream": "https://chromium.googlesource.com/chromium/src.git",
   "depot_tools": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
   "patches": [
     {
       "file": "0001-identity-branding.patch",
-      "sha256": "f769582eb4a85ae37a057e2eff3f49f73a31e2c451a9605c0e2b59442c524bcd"
+      "sha256": "0728a69cde511786fedf2d7bbf80d092d2bfc08335819f96e1b27cf9564f558b"
     },
     {
       "file": "0002-hooks.patch",
-      "sha256": "01e6c43c065a44bdcc26cca6b41d45aef8baeff1b9044ec13e1c676eae06172a"
+      "sha256": "feb79042fb0deafe67d839e02acb662bad921605c74fc01624d19f39769c4f90"
     },
     {
       "file": "0003-window-sidebar.patch",
-      "sha256": "26fe00024090f4f76bb5bff29f4183485239b104708f17a075b6ae17d7ad896b"
+      "sha256": "78be34f30e41458ea2c97743b38070b9fb2f03ecefacdf44fed2baca4beb2140"
     },
     {
       "file": "0004-spaces-sessions.patch",
-      "sha256": "aea277e265f3cc08500b2579b4c8e72ecb425ef43db068539962cb77dfe0afd0"
+      "sha256": "4781dafb72513205ff844df0333e7de62efce262b03f69e670b12faa73201f54"
     },
     {
       "file": "0005-tab-behavior.patch",
-      "sha256": "47fb7b3e868e78828a908411fcd243bf9786d7b6cd61d3f49d09de77c4b0ef2f"
+      "sha256": "c82cc41b42316dc7da17a3892a3f7ecf5d7c0729f5e24a5c922af98931a25d8d"
     },
     {
       "file": "0006-mac-lifecycle.patch",
-      "sha256": "117244efc84ff048737c422c81a359aa475badd672d93473d2796a480b06b7e7"
+      "sha256": "dcf88d8f27848891918b6c7cdb7254d243b2b10416c9433b5dbae519530a14b2"
     },
     {
       "file": "0007-remove-chrome-nags.patch",
-      "sha256": "b2b222dbd0fa4d1bcbaeef7f713e1b7f95eddba1b05b661a57cbbdb03751c490"
+      "sha256": "107e2b136aa902af3241280f9c83e63067a1c9f0609f3ab21b98e6318d4c84ea"
     },
     {
       "file": "0008-settings.patch",
-      "sha256": "c4504353831c33619e2fd470814f3b74831ee532c33f2adfb337b71ee9f45f9b"
+      "sha256": "9ac7564a8b49d8a67387fd4166ad1730580644bee086445405c709f4b67c01d6"
     },
     {
       "file": "0009-hide-chrome-settings.patch",
-      "sha256": "274c609de73c26cff584cf0d8c910f1cbb2eacd8e102a59739a5666b6ee84cae"
+      "sha256": "16227725fa66aca2b1c6de98f461a84be2288d85008f47bc8c69f9e3a1b76d2b"
     },
     {
       "file": "0010-remove-chrome-popups.patch",
-      "sha256": "e6951c3fabfb4a566cb1fcae39bde4ae079be99c844023bc9e541c77ee451422"
+      "sha256": "b13681f87214810edceda2371746dd27b89b5aa94e29ba08a63f2bdfb479cca5"
     },
     {
       "file": "0011-window-close-pins.patch",

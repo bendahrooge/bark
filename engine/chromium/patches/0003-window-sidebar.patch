@@ -127,73 +127,6 @@ diff --git a/chrome/browser/ui/views/bubble_anchor_util_views.cc b/chrome/browse
      // Overridden location bars are handled above, so use the window's own
      // location bar. This includes non-tab WebUIs embedded in the window (e.g.
      // the omnibox popup), for which `GetLocationBarForWebContents()` returns
-diff --git a/chrome/browser/ui/views/extensions/extensions_menu_coordinator.cc b/chrome/browser/ui/views/extensions/extensions_menu_coordinator.cc
---- a/chrome/browser/ui/views/extensions/extensions_menu_coordinator.cc
-+++ b/chrome/browser/ui/views/extensions/extensions_menu_coordinator.cc
-@@ -48,6 +48,16 @@ void ExtensionsMenuCoordinator::Show(
-       CreateExtensionsMenuBubbleDialogDelegate(anchor,
-                                                extensions_container_views);
- 
-+  // The menu may have had no entries and closed itself during construction
-+  // (see ExtensionsMenuDelegateDesktop::OpenMainPage). In that case there is
-+  // no page to display, so discard the bubble instead of showing an empty one.
-+  if (!menu_delegate_ || !menu_delegate_->HasVisiblePage()) {
-+    menu_delegate_.reset();
-+    bubble_view_observation_.Reset();
-+    bubble_tracker_.SetView(nullptr);
-+    return;
-+  }
-+
-   views::BubbleDialogDelegate::CreateBubbleDeprecated(
-       std::move(bubble_delegate),
-       views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET)
-diff --git a/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.cc b/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.cc
---- a/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.cc
-+++ b/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.cc
-@@ -442,8 +442,15 @@ void ExtensionsMenuDelegateDesktop::OpenSitePermissionsPage(
- }
- 
- void ExtensionsMenuDelegateDesktop::CloseBubble() {
--  bubble_contents_->GetWidget()->CloseWithReason(
--      views::Widget::ClosedReason::kCloseButtonClicked);
-+  // `OpenMainPage()` may call this during bubble construction (e.g. when the
-+  // menu has no entries), before the contents view has been placed in a
-+  // Widget. Dereferencing a null Widget here crashes, so no-op when there is
-+  // no Widget yet; the coordinator discards the unshown bubble instead.
-+  views::Widget* const widget = bubble_contents_->GetWidget();
-+  if (!widget) {
-+    return;
-+  }
-+  widget->CloseWithReason(views::Widget::ClosedReason::kCloseButtonClicked);
- }
- 
- void ExtensionsMenuDelegateDesktop::OnSiteAccessSelected(
-@@ -561,6 +568,10 @@ ExtensionsMenuDelegateDesktop::GetSitePermissionsPageForTesting() {
-   return GetSitePermissionsPage(current_page_.view());
- }
- 
-+bool ExtensionsMenuDelegateDesktop::HasVisiblePage() const {
-+  return current_page_.view() != nullptr;
-+}
-+
- void ExtensionsMenuDelegateDesktop::SwitchToPage(
-     std::unique_ptr<views::View> page) {
-   if (current_page_) {
-diff --git a/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.h b/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.h
---- a/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.h
-+++ b/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.h
-@@ -100,6 +100,11 @@ class ExtensionsMenuDelegateDesktop : public ExtensionsMenuViewModel::Delegate,
-   // Returns the site permissions page iff it's the `current_page_` one.
-   ExtensionsMenuSitePermissionsPageView* GetSitePermissionsPageForTesting();
- 
-+  // Whether a page is currently installed in the bubble contents. This is
-+  // false when the menu had no entries and closed itself during construction,
-+  // letting the coordinator avoid showing an empty bubble.
-+  bool HasVisiblePage() const;
-+
-  private:
-   // Switches the current page to `page`.
-   void SwitchToPage(std::unique_ptr<views::View> page);
 diff --git a/chrome/browser/ui/views/extensions/extensions_toolbar_button.cc b/chrome/browser/ui/views/extensions/extensions_toolbar_button.cc
 --- a/chrome/browser/ui/views/extensions/extensions_toolbar_button.cc
 +++ b/chrome/browser/ui/views/extensions/extensions_toolbar_button.cc
@@ -412,7 +345,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
-@@ -78,6 +78,8 @@ class AccessibilityFocusHighlight;
+@@ -79,6 +79,8 @@
  class BookmarkBarController;
  class BookmarkBarView;
  class BrowserWindowInterface;
@@ -421,7 +354,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/vi
  class BrowserViewLayout;
  class ContentsContainerView;
  class ContentsWebView;
-@@ -837,11 +839,21 @@ class BrowserView : public BrowserWindow,
+@@ -833,6 +835,13 @@
    bool IsLockedFullscreen() const;
  #endif
  
@@ -435,8 +368,10 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/vi
   protected:
    // BrowserWindow:
    void DeleteBrowserWindow() final;
- 
+@@ -840,6 +849,9 @@
   private:
+   friend class BrowserViewExclusiveAccessContext;
+
 +#if BUILDFLAG(IS_MAC)
 +  std::unique_ptr<bark::SidebarMac> bark_sidebar_;
 +#endif
@@ -521,7 +456,7 @@ diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/brows
  }
  
  void MultiContentsView::ContentsSeparators::Reset() {
-@@ -221,14 +233,20 @@ const gfx::RoundedCornersF& MultiContentsView::GetBackgroundRadii() const {
+@@ -221,14 +233,20 @@
  }
  
  void MultiContentsView::SetBackgroundRadii(const gfx::RoundedCornersF& radii) {
@@ -535,10 +470,11 @@ diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/brows
    }
  
 -  background_view_->SetRoundedCorners(radii);
-+  background_view_->SetRoundedCorners(corners);
- 
+-
 -  if (!IsInSplitView()) {
 -    GetActiveContentsContainerView()->SetRoundedCorners(radii);
++  background_view_->SetRoundedCorners(corners);
++
 +  if (IsInSplitView()) {
 +    UpdateContentsBorderAndOverlay();
 +  } else {
@@ -546,7 +482,7 @@ diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/brows
      GetInactiveContentsContainerView()->SetRoundedCorners(
          gfx::RoundedCornersF());
    }
-@@ -506,6 +524,12 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+@@ -506,6 +524,12 @@
    const int height = size_bounds.height().value();
  
    gfx::Rect available_space = gfx::Rect(width, height);
@@ -559,7 +495,7 @@ diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/brows
  
    const bool show_background =
        drop_target_view_->GetVisible() || IsInSplitView();
-@@ -520,7 +544,7 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+@@ -520,7 +544,7 @@
    available_space =
        CalculateSeparatorLayouts(available_space, layouts.child_layouts);
  
@@ -568,10 +504,10 @@ diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/brows
      available_space.Inset(split_view_insets_);
    }
    ViewSizes sizes = GetViewSizes(available_space);
-@@ -559,6 +583,15 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
- }
- 
+@@ -561,6 +585,15 @@
  void MultiContentsView::BeforeApplyLayout(const views::ProposedLayout& layout) {
+   UpdateTopSeparatorLayer(layout);
+
 +  const bool bark_frame = HasBarkPageFrame(browser_view_);
 +  if (bark_frame != bark_page_frame_applied_) {
 +    // Upstream only sets background radii from the glass-mode layout. Bark
@@ -584,7 +520,7 @@ diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/brows
    if (!target_content_bounds_) {
      for (auto& contents : contents_container_views_) {
        contents->SetTargetContentBounds(std::nullopt);
-@@ -800,9 +833,11 @@ void MultiContentsView::UpdateContentsBorderAndOverlay() {
+@@ -813,9 +846,11 @@
      const bool is_active =
          contents_container_view->contents_view() == GetActiveContentsView();
      contents_container_view->SetRoundedCorners(

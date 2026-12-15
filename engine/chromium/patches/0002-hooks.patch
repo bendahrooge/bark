@@ -74,21 +74,21 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
 diff --git a/chrome/browser/chrome_browser_field_trials.cc b/chrome/browser/chrome_browser_field_trials.cc
 --- a/chrome/browser/chrome_browser_field_trials.cc
 +++ b/chrome/browser/chrome_browser_field_trials.cc
-@@ -32,6 +32,11 @@
+@@ -29,6 +29,11 @@
+ #include "components/variations/feature_overrides.h"
  #include "components/version_info/version_info.h"
  #include "third_party/blink/public/common/features.h"
- 
++
 +#if BUILDFLAG(IS_MAC)
 +#include "chrome/browser/ui/tabs/features.h"
 +#include "components/lens/lens_features.h"
 +#endif
-+
+
  #if BUILDFLAG(IS_ANDROID)
  #include "base/android/background_thread_pool_field_trial.h"
- #include "base/android/bundle_utils.h"
-@@ -385,6 +390,21 @@
-   // Desktop-first features which are past incubation should either end up here,
-   // or to a finch trial that enables it for all form factors.
+@@ -420,4 +425,19 @@
+     feature_overrides.DisableFeature(blink::features::kTranslationAPI);
+   }
  #endif  // BUILDFLAG(IS_ANDROID)
 +
 +#if BUILDFLAG(IS_MAC)
@@ -106,8 +106,6 @@ diff --git a/chrome/browser/chrome_browser_field_trials.cc b/chrome/browser/chro
 +  feature_overrides.DisableFeature(lens::features::kLensStandalone);
 +#endif
  }
- 
- void ChromeBrowserFieldTrials::EnableRuntimeMutableFeatures(
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc

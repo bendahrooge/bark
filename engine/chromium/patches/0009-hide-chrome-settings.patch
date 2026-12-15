@@ -41,20 +41,20 @@ diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.h
 diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
-@@ -64,14 +64,13 @@
+@@ -62,14 +62,13 @@
        <cr-ripple></cr-ripple>
      </a>
      <a role="menuitem" id="performance" href="/performance"
--        class="cr-nav-menu-item" ?hidden="${
+-        class="cr-nav-menu-item menu-item" ?hidden="${
 -            this.shouldHideMenuItem_(this.pageVisibility_?.performance)}">
-+        class="cr-nav-menu-item" hidden>
-       <cr-icon icon="settings:speed"></cr-icon>
++        class="cr-nav-menu-item menu-item" hidden>
+       <cr-icon icon="${this.getRouteIcon_(routes.PERFORMANCE)}"></cr-icon>
        <span class="menu-label">$i18n{performancePageTitle}</span>
        <cr-ripple></cr-ripple>
      </a>
      <a role="menuitem" id="ai" href="/ai"
--        ?hidden="${!this.showAiPageMenuItem_()}" class="cr-nav-menu-item">
-+        hidden class="cr-nav-menu-item">
-       <cr-icon icon="settings20:button-magic"></cr-icon>
+-        ?hidden="${!this.showAiPageMenuItem_()}"
++        hidden
+         class="cr-nav-menu-item menu-item">
+       <cr-icon icon="${this.getRouteIcon_(routes.AI)}"></cr-icon>
        <span class="menu-label">$i18n{aiPageTitle}</span>
-       <cr-ripple></cr-ripple>

@@ -1,7 +1,7 @@
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -407,6 +407,7 @@ if (!is_android) {
+@@ -395,6 +395,7 @@
      if (is_mac) {
        deps += [
          ":browser_commands_mac",
@@ -9,22 +9,10 @@ diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
          "//chrome/browser:global_keyboard_shortcuts_mac",
        ]
      }
-@@ -793,7 +794,10 @@ if (!is_android) {
-       ]
-     }
-     if (is_mac) {
--      deps += [ ":browser_commands_mac" ]
-+      deps += [
-+        ":browser_commands_mac",
-+        "//bark:browser_hooks",
-+      ]
-     }
-     if (use_ozone) {
-       deps += [ "//ui/ozone" ]
 diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
-@@ -72,6 +72,7 @@
+@@ -78,6 +78,7 @@
  #include "ui/base/interaction/element_tracker.h"
  #include "ui/base/mojom/window_open_disposition.mojom.h"
  #if BUILDFLAG(IS_MAC)
@@ -32,17 +20,17 @@ diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_ac
  #include "chrome/browser/global_keyboard_shortcuts_mac.h"
  #include "chrome/browser/ui/browser_commands_mac.h"
  #endif
-@@ -1242,6 +1243,9 @@ void BrowserActions::InitializeChromeMenuActions() {
-                 CHECK(IncognitoModePrefs::IsIncognitoTypeAllowed(
+@@ -1215,6 +1216,9 @@
                      profile, IncognitoModePrefs::IncognitoModeType::kStandard));
-                 chrome::NewIncognitoWindow(profile);
+                 chrome::NewIncognitoWindow(profile,
+                                            GetInvocationEventTime(context));
 +#if BUILDFLAG(IS_MAC)
 +                bark::ShowNewWindowComposer();
 +#endif
                },
                profile),
            kActionNewIncognitoWindow, IDS_NEW_INCOGNITO_WINDOW,
-@@ -1424,6 +1428,11 @@ void BrowserActions::InitializeChromeMenuActions() {
+@@ -1405,6 +1409,11 @@
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -54,52 +42,13 @@ diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_ac
                  const NewTabTypes new_tab_type =
                      context.GetProperty(chrome::kActionInvocationSourceKey) ==
                              chrome::ActionInvocationSource::kViewButton
-@@ -2422,6 +2431,9 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+@@ -2423,6 +2432,9 @@
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
-                 chrome::NewWindow(bwi);
+                 chrome::NewWindow(bwi, GetInvocationEventTime(context));
 +#if BUILDFLAG(IS_MAC)
 +                bark::ShowNewWindowComposer();
 +#endif
                },
                bwi))
            .SetActionId(kActionNewWindow)
-diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
---- a/chrome/browser/ui/browser_command_controller.cc
-+++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -167,6 +167,7 @@
- #endif
- 
- #if BUILDFLAG(IS_MAC)
-+#include "bark/browser_hooks.h"
- #include "chrome/browser/ui/browser_commands_mac.h"
- #endif
- 
-@@ -773,9 +774,15 @@ void BrowserCommandController::HandleCommandWithDisposition(
-     // Window management commands
-     case IDC_NEW_WINDOW:
-       NewWindow(browser_);
-+#if BUILDFLAG(IS_MAC)
-+      bark::ShowNewWindowComposer();
-+#endif
-       break;
-     case IDC_NEW_INCOGNITO_WINDOW:
-       NewIncognitoWindow(profile());
-+#if BUILDFLAG(IS_MAC)
-+      bark::ShowNewWindowComposer();
-+#endif
-       break;
-     case IDC_NEW_ISOLATED_WINDOW:
-       NewIncognitoWindow(profile());
-@@ -785,6 +792,11 @@ void BrowserCommandController::HandleCommandWithDisposition(
-       CloseWindow(browser_);
-       break;
-     case IDC_NEW_TAB: {
-+#if BUILDFLAG(IS_MAC)
-+      if (bark::ShowNewTabComposer(browser_)) {
-+        break;
-+      }
-+#endif
-       NewTab(browser_, NewTabTypes::kNewTabCommand);
-       break;
-     }

@@ -904,12 +904,16 @@ class SidebarMac::Impl : public TabStripModelObserver,
     }
     QueueGroupSnapshot();
   }
-  void OnTabChangedAt(tabs::TabInterface* tab, TabChangeType) override {
+  void OnTabChanged(tabs::TabHandle handle, TabChangeType) override {
+    auto* tab = handle.Get();
+    if (!tab) return;
     if (tab->IsPinned()) RememberPinnedPage(tab->GetContents(), true);
     PersistTitle(tab->GetContents());
     QueueGroupSnapshot();
   }
-  void OnTabPinnedStateChanged(tabs::TabInterface* tab, int) override {
+  void OnTabPinnedStateChanged(tabs::TabHandle handle) override {
+    auto* tab = handle.Get();
+    if (!tab) return;
     // A pin remembers the page it was pinned on; unpinning forgets it and
     // takes the tab out of its folder.
     auto* contents = tab->GetContents();

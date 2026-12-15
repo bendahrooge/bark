@@ -29,7 +29,7 @@ diff --git a/chrome/browser/performance_manager/BUILD.gn b/chrome/browser/perfor
 diff --git a/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc b/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
 --- a/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
 +++ b/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
-@@ -20,11 +20,15 @@
+@@ -28,12 +28,16 @@
  #include "base/trace_event/named_trigger.h"
  #include "base/trace_event/typed_macros.h"
  #include "build/build_config.h"
@@ -38,6 +38,7 @@ diff --git a/chrome/browser/performance_manager/policies/background_tab_loading_
 +#endif
  #include "chrome/browser/performance_manager/mechanisms/page_loader.h"
  #include "chrome/browser/performance_manager/policies/background_tab_loading_policy_helpers.h"
+ #include "chrome/browser/performance_manager/policies/policy_features.h"
  #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
  #include "components/favicon/content/content_favicon_driver.h"
  #include "components/performance_manager/graph/page_node_impl.h"
@@ -45,10 +46,11 @@ diff --git a/chrome/browser/performance_manager/policies/background_tab_loading_
  #include "components/performance_manager/public/decorators/site_data_recorder.h"
  #include "components/performance_manager/public/features.h"
  #include "components/performance_manager/public/graph/graph.h"
-@@ -119,6 +123,15 @@ void ScheduleLoadForRestoredTabs(
+@@ -130,6 +134,15 @@
+       favicon_driver->FetchFavicon(favicon_driver->GetActiveURL(),
                                     /*is_same_document=*/false);
      }
- 
++
 +#if BUILDFLAG(IS_MAC)
 +    // Bark keeps background pins (including Favorites) dormant until shown.
 +    // Their saved title, URL and favicon remain available in the sidebar.
@@ -57,10 +59,9 @@ diff --git a/chrome/browser/performance_manager/policies/background_tab_loading_
 +      continue;
 +    }
 +#endif
-+
+
      content::PermissionController* permission_controller =
          content->GetBrowserContext()->GetPermissionController();
- 
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
