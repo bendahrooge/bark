@@ -200,13 +200,41 @@ try {
   await waitFor(state => tab(state, 'd')?.pinned, 'pinned d');
   await action('select', 'a');
   await action('splitTab', 'd', 'right');
-  const pinnedSplit = await waitFor(state => {
+  const mixed = state => {
     const copies = visible(state)?.tabs.filter(tab => tab.url === base + '/d') ?? [];
-    const pin = copies.find(tab => tab.pinned), copy = copies.find(tab => !tab.pinned);
-    return copies.length === 2 && pin && !pin.split && copy?.split && copy.split === tab(state, 'a')?.split;
-  }, 'pinned tab splits as an unpinned copy');
+    const pin = tab(state, 'd'), other = tab(state, 'a');
+    return copies.length === 1 && pin?.pinned && pin.split && other && !other.pinned && other.split === pin.split &&
+      nativeTab(state, 'a')?.visible && nativeTab(state, 'd')?.visible;
+  };
+  const pinnedSplit = await waitFor(mixed, 'pinned tab splits with an ordinary tab');
   assert.ok(tab(pinnedSplit, 'a')?.active, 'The active tab stays selected');
-  report.checks.push('Splitting a pinned tab keeps the pin and splits an unpinned copy of it');
+  report.checks.push('A pinned tab splits with an ordinary tab: the pin stays pinned and the other tab stays ordinary');
+
+  await action('unsplit', 'a');
+  await waitFor(state => tab(state, 'd')?.pinned && !tab(state, 'd').split && tab(state, 'a') &&
+    !tab(state, 'a').pinned && !tab(state, 'a').split && !nativeTab(state, 'a').pinned, 'separated pin and ordinary tab');
+  report.checks.push('Separating the split leaves the pin pinned and the other tab ordinary');
+
+  await action('select', 'd');
+  await action('splitTab', 'a', 'left');
+  const pair = await waitFor(mixed, 'ordinary tab dropped beside the active pin');
+  const splitId = tab(pair, 'd').split;
+  const ordinaryPair = state => ['a', 'd'].every(name =>
+    tab(state, name)?.split === splitId && !tab(state, name).pinned &&
+    !nativeTab(state, name).pinned && !nativeTab(state, name).meta?.splitGuest);
+  await action('pin', 'd');
+  await waitFor(ordinaryPair, 'unpinned split');
+  report.checks.push('Unpinning the pin of a mixed split leaves an ordinary split');
+
+  await action('select', 'b');
+  await action('pin', 'd');
+  await waitFor(state => tab(state, 'b')?.active && !tab(state, 'b').pinned &&
+    tab(state, 'd')?.split === splitId && tab(state, 'd').pinned &&
+    tab(state, 'a')?.split === splitId && !tab(state, 'a').pinned, 'pin in background split');
+  await action('pin', 'd');
+  await waitFor(state => ordinaryPair(state) && tab(state, 'b')?.active && !tab(state, 'b').pinned,
+    'unpin in background split');
+  report.checks.push('Pinning and unpinning one side of a background split preserves the pair and the active tab');
   await close();
   report.passed = true;
   console.log(`${report.checks.length} focused split-view checks passed`);

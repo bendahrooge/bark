@@ -230,6 +230,9 @@ async function runProfile(profile, label, expectedVisits, reload, base, reports,
       await expectTitle(browser, sessionId, `EXT:${expectedVisits + 1}:filtered:tab`);
       checks.push(`${label}: storage increments after navigation`);
     }
+    // Release builds restore open tabs. Close the probe so restoring it
+    // cannot add a visit before the next explicit navigation.
+    await browser.send('Target.closeTarget', {targetId});
   } finally {
     await browser.close();
   }
@@ -499,6 +502,7 @@ async function runAll() {
     ['split-view', 'test_chromium_splits.mjs', []],
     ['tab-detach', 'test_chromium_tab_detach.mjs', []],
     ['sidebar-hover', 'test_chromium_sidebar_hover.mjs', []],
+    ['scroll', 'test_chromium_scroll.mjs', []],
     ['bark-import', 'test_chromium_bark_import.mjs', []],
     ['about-updates', 'test_chromium_updates.mjs', []],
   );

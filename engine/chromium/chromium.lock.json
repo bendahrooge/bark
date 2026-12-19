@@ -2,8 +2,8 @@
   "schema": 1,
   "channel": "Stable",
   "reference_platform": "Mac",
-  "version": "160.0.8195.19",
-  "revision": "5a8465c2f0d8a642643ed08b19b7070c354b5cad",
+  "version": "160.0.8195.45",
+  "revision": "c939902b6dafdbe4085a31c5703569f2efd56588",
   "depot_tools_revision": "c4cdaeebba9b9ed92d041997317ffdbd042158ac",
   "upstream": "https://chromium.googlesource.com/chromium/src.git",
   "depot_tools": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
@@ -55,6 +55,10 @@
     {
       "file": "0012-wheel-gesture-relatch.patch",
       "sha256": "94f6551be9b5abda67044968083e5c594835cff5b6f2f0fb3009406bf8fa99b1"
+    },
+    {
+      "file": "0013-wheel-scroll-loading-panel.patch",
+      "sha256": "9b8df9e54209308427876c555f53a0ce8ba915fcc906689ff5b61d9daa097316"
     }
   ]
 }

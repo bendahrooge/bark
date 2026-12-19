@@ -492,6 +492,26 @@ struct ChromiumAddressBar: View {
         ["warning", "dangerous"].contains(model.snapshot.securityLevel ?? "")
     }
 
+    private var siteControlsButton: some View {
+        Button { model.setSiteControlsOpen(!model.siteControlsOpen) } label: {
+            Image(systemName: hasSecurityWarning ? "exclamationmark.triangle" : "slider.horizontal.3")
+                .font(.system(size: 12)).frame(width: 24, height: 28)
+                .opacity(showControls || hasSecurityWarning ? 1 : 0)
+        }.buttonStyle(SidebarButtonStyle())
+            .background(Color.primary.opacity(model.siteControlsOpen ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 7))
+            .foregroundStyle(model.snapshot.securityLevel == "dangerous" ? Color.red : hasSecurityWarning ? Color.orange : Color.secondary)
+            .focused($focusedControl, equals: .siteInfo)
+            .accessibilityFocused($accessibleControl, equals: .siteInfo)
+            .help("Site controls and permissions").accessibilityLabel("Site controls")
+            .accessibilityValue(model.snapshot.securityDescription ?? "")
+            .disabled(model.activeTab == nil)
+            .allowsHitTesting(showControls || hasSecurityWarning)
+            .popover(isPresented: Binding(get: { model.siteControlsOpen }, set: { model.setSiteControlsOpen($0) }),
+                     arrowEdge: .bottom) {
+                SiteControlsView(model: model)
+            }
+    }
+
     var body: some View {
         // The full surface edits the current address (or opens the composer on a
         // blank page); visible utility buttons intercept only their own clicks.
@@ -512,23 +532,7 @@ struct ChromiumAddressBar: View {
             .overlay(alignment: .trailing) {
                 HStack(spacing: 2) {
                     if model.showShortcutHints { SidebarShortcutHint(keys: model.addressSummary.isEmpty ? "⌘T" : "⌘L") }
-                    Button { model.setSiteControlsOpen(!model.siteControlsOpen) } label: {
-                        Image(systemName: hasSecurityWarning ? "exclamationmark.triangle" : "slider.horizontal.3")
-                            .font(.system(size: 12)).frame(width: 24, height: 28)
-                            .opacity(showControls || hasSecurityWarning ? 1 : 0)
-                    }.buttonStyle(SidebarButtonStyle())
-                        .background(Color.primary.opacity(model.siteControlsOpen ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 7))
-                        .foregroundStyle(model.snapshot.securityLevel == "dangerous" ? Color.red : hasSecurityWarning ? Color.orange : Color.secondary)
-                        .focused($focusedControl, equals: .siteInfo)
-                        .accessibilityFocused($accessibleControl, equals: .siteInfo)
-                        .help("Site controls and permissions").accessibilityLabel("Site controls")
-                        .accessibilityValue(model.snapshot.securityDescription ?? "")
-                        .disabled(model.activeTab == nil)
-                        .allowsHitTesting(showControls || hasSecurityWarning)
-                        .popover(isPresented: Binding(get: { model.siteControlsOpen }, set: { model.setSiteControlsOpen($0) }),
-                                 arrowEdge: .bottom) {
-                            SiteControlsView(model: model)
-                        }
+                    siteControlsButton
                 }.padding(.trailing, 7)
             }
             .background(Color.primary.opacity(showControls ? 0.16 : 0.12), in: Self.shape)

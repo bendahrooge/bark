@@ -907,7 +907,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
   void OnTabChanged(tabs::TabHandle handle, TabChangeType) override {
     auto* tab = handle.Get();
     if (!tab) return;
-    if (tab->IsPinned()) RememberPinnedPage(tab->GetContents(), true);
+    if (tab->IsPinned() && !IsSplitGuest(tab->GetContents())) RememberPinnedPage(tab->GetContents(), true);
     PersistTitle(tab->GetContents());
     QueueGroupSnapshot();
   }
@@ -924,12 +924,13 @@ class SidebarMac::Impl : public TabStripModelObserver,
         const bool home = meta.Remove("pinPage");
         const bool visited = meta.Remove("visitedPage");
         const bool order = meta.Remove("pinOrder");
-        return url || folder || home || visited || order;
+        const bool guest = meta.Remove("splitGuest");
+        return url || folder || home || visited || order || guest;
       });
       // Pins never archive, so their last-shown time can be old. Count an
       // unpinned tab as seen now, or the next archive sweep closes it.
       TouchTab(contents);
-    } else {
+    } else if (!IsSplitGuest(contents)) {
       RememberPinnedPage(contents, true);
     }
     QueueGroupSnapshot();
@@ -1835,7 +1836,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
         tab.Set("id", sessions::SessionTabHelper::IdForTab(contents).id());
         tab.Set("space", GetTabSpace(contents));
         tab.Set("url", contents->GetVisibleURL().spec());
-        tab.Set("pinned", host->tabs_->IsTabPinned(i));
+        tab.Set("pinned", host->IsPin(i));
         tab.Set("needsReload", contents->GetController().NeedsReload());
         tab.Set("discarded", contents->WasDiscarded());
         tab.Set("hasLiveRenderer", contents->GetPrimaryMainFrame()->IsRenderFrameLive());
@@ -2148,8 +2149,8 @@ class SidebarMac::Impl : public TabStripModelObserver,
     if (!folder.empty() && !HasFolder(active_space_, folder)) return;
     if (IsFavorite(contents)) AssignTab(contents, active_space_);
     if (!InActiveSpace(index)) return;
-    if (!folder.empty() && !tabs_->IsTabPinned(index)) {
-      index = tabs_->SetTabPinned(index, true);
+    if (!folder.empty() && !IsPin(index)) {
+      index = SetPin(index, true);
       contents = tabs_->GetWebContentsAt(index);
     }
     EditTabMeta(contents, [&](base::DictValue& meta) {
@@ -2175,7 +2176,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     base::DictValue result;
     result.Set("id", sessions::SessionTabHelper::IdForTab(contents).id());
     result.Set("space", GetTabSpace(contents));
-    result.Set("pinned", tabs_->IsTabPinned(index));
+    result.Set("pinned", IsPin(index));
     const auto meta = ReadTabMeta(contents);
     for (const char* key : {"title", "folder", "pinnedURL"})
       if (const auto* value = meta.Find(key)) result.Set(key, value->Clone());
@@ -2261,7 +2262,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       if (!space || (*space != kFavoritesSpace && !SpaceBelongsHere(*space))) continue;
       SetTabSpace(contents, *space);
       const bool pinned = before.FindBool("pinned").value_or(false);
-      if (tabs_->IsTabPinned(index) != pinned) index = tabs_->SetTabPinned(index, pinned);
+      if (IsPin(index) != pinned) index = SetPin(index, pinned);
       EditTabMeta(contents, [&](base::DictValue& meta) {
         for (const char* key : {"title", "folder", "pinnedURL"}) {
           const auto* saved = before.Find(key);
@@ -2290,7 +2291,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
           const int index = FindTab(id);
           if (!tabs_->ContainsIndex(index) || tabs_->GetSplitForTab(index) ||
               GetTabSpace(tabs_->GetWebContentsAt(index)) != GetTabSpace(contents) ||
-              tabs_->IsTabPinned(index) != tabs_->IsTabPinned(target)) continue;
+              IsPin(index) != IsPin(target)) continue;
           if (passed) { following = index; break; }
           preceding = index;
         }
@@ -2351,7 +2352,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     std::vector<base::WeakPtr<content::WebContents>> closing;
     for (int i = 0; i < tabs_->count(); ++i) {
       auto* contents = tabs_->GetWebContentsAt(i);
-      if (i == active || tabs_->IsTabPinned(i) || IsFavorite(contents)) continue;
+      if (i == active || IsPin(i) || IsFavorite(contents)) continue;
       if (active_split && tabs_->GetSplitForTab(i) == active_split) continue;
       const std::string space = GetTabSpace(contents);
       if (!SpaceBelongsHere(space)) continue;
@@ -2742,7 +2743,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       const int index = host->tabs_->GetIndexOfWebContents(contents);
       if (index == TabStripModel::kNoTab) continue;
       // Pinned tabs and Favorites stay on their own site.
-      if (!host->tabs_->IsTabPinned(index)) return false;
+      if (!host->IsPin(index)) return false;
       const GURL& current = contents->GetLastCommittedURL();
       if (!current.SchemeIsHTTPOrHTTPS() ||
           net::registry_controlled_domains::SameDomainOrHost(
@@ -2768,7 +2769,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
           !host->tabs_ || host->tabs_->closing_all() || host->group_->closing) continue;
       auto* source = params.source_contents.get();
       if (host->tabs_->GetActiveWebContents() != source || source->IsFullscreen() ||
-          (!host->tabs_->IsTabPinned(host->tabs_->active_index()) && !host->IsFavorite(source))) return false;
+          (!host->IsPin(host->tabs_->active_index()) && !host->IsFavorite(source))) return false;
       NavigatePopup(host, params, host->active_space_, source->GetWeakPtr());
       return true;
     }
@@ -3645,7 +3646,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       auto* contents = tabs_->GetWebContentsAt(i);
       if (!IsFavorite(contents) && !SpaceBelongsHere(GetTabSpace(contents))) AssignTab(contents, active_space_);
       else if (GetTabWindowGroup(contents) != group_->id) PersistTab(contents);
-      if (tabs_->IsTabPinned(i)) {
+      if (IsPin(i)) {
         RememberPinnedPage(contents, false);
         BackfillPinnedPage(contents);
       }
@@ -3920,14 +3921,14 @@ class SidebarMac::Impl : public TabStripModelObserver,
   // The live sidebar and its saved preview use the same labels and folder placement.
   void AddTabLabels(base::DictValue& tab, const base::DictValue& meta, int i) const {
     if (const auto* title = meta.FindString("title"); title && !title->empty()) tab.Set("customTitle", *title);
-    if (const auto* folder = meta.FindString("folder"); folder && tabs_->IsTabPinned(i) &&
+    if (const auto* folder = meta.FindString("folder"); folder && IsPin(i) &&
         HasFolder(GetTabSpace(tabs_->GetWebContentsAt(i)), *folder)) tab.Set("folder", *folder);
   }
 
   // Hide only unused blank hosts, not tabs navigating to their first page.
   bool IsBlankPlaceholder(int i) const {
     auto* contents = tabs_->GetWebContentsAt(i);
-    if (tabs_->IsTabPinned(i) || tabs_->GetSplitForTab(i) || IsFavorite(contents)) return false;
+    if (IsPin(i) || tabs_->GetSplitForTab(i) || IsFavorite(contents)) return false;
     auto& controller = contents->GetController();
     const auto* pending = controller.GetPendingEntry();
     if (pending && !IsBlankPage(pending->GetVirtualURL())) return false;
@@ -3944,7 +3945,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     tab.Set("title", base::UTF16ToUTF8(contents->GetTitle()));
     tab.Set("url", contents->GetVisibleURL().spec());
     tab.Set("active", active);
-    tab.Set("pinned", tabs_->IsTabPinned(i));
+    tab.Set("pinned", IsPin(i));
     tab.Set("blankPlaceholder", IsBlankPlaceholder(i));
     tab.Set("loading", contents->IsLoading());
     auto* audio = RecentlyAudibleHelper::FromWebContents(contents);
@@ -3954,7 +3955,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     AddTabLabels(tab, meta, i);
     auto* entry = contents->GetController().GetLastCommittedEntry();
     auto favicon = FaviconPNG(entry, 262144);
-    if (tabs_->IsTabPinned(i)) {
+    if (IsPin(i)) {
       const bool closed = IsDormantPin(contents);
       const auto* page = CachedPinPage(meta, contents->GetVisibleURL());
       if (page && (closed || contents->IsLoading())) {
@@ -4047,7 +4048,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
             !(url.SchemeIs("chrome") && url.host() == "newtab")) {
           base::DictValue tab;
           tab.Set("url", url.spec());
-          tab.Set("pinned", host->tabs_->IsTabPinned(i));
+          tab.Set("pinned", host->IsPin(i));
           moved.Append(std::move(tab));
         }
         closing.emplace_back(host->weak_factory_.GetWeakPtr(), contents->GetWeakPtr());
@@ -4162,7 +4163,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     }
     const bool page_available = target && tabs_->ContainsIndex(index) && !IsBlankPage(PageURL(target));
     if (page_available) {
-      const bool pinned = tabs_->IsTabPinned(index);
+      const bool pinned = IsPin(index);
       if (!IsPrivate())
         add(pinned ? "unpin" : "pin", pinned ? "Unpin Tab" : "Pin Tab", page_detail, pinned ? "pin.slash" : "pin", "pin", true);
       if (tabs_->GetSplitForTab(index)) {
@@ -4483,7 +4484,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       base::DictValue tab;
       tab.Set("title", base::UTF16ToUTF8(contents->GetTitle()));
       tab.Set("url", url.spec());
-      tab.Set("pinned", tabs_->IsTabPinned(i));
+      tab.Set("pinned", IsPin(i));
       tab.Set("blankPlaceholder", false);
       if (auto split = tabs_->GetSplitForTab(i)) tab.Set("split", split->ToString());
       AddTabLabels(tab, ReadTabMeta(contents), i);
@@ -4592,6 +4593,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
 
   base::DictValue MakeSnapshot() {
     AdoptTabs();
+    SettleSplitGuests();
     RankPins();
     // Pins and Favorites, from this window and the profile's others, in
     // their shared order; then this window's other tabs.
@@ -4603,12 +4605,13 @@ class SidebarMac::Impl : public TabStripModelObserver,
       const double order = PinOrder(contents);
       if (IsFavorite(contents)) favorite_rows.emplace_back(order, TabValue(i, tabs_->active_index() == i));
       if (!IsPrivate() && GetTabSpace(contents) != active_space_) continue;
-      if (tabs_->IsTabPinned(i)) pin_rows.emplace_back(order, TabValue(i, tabs_->active_index() == i));
+      if (IsPin(i)) pin_rows.emplace_back(order, TabValue(i, tabs_->active_index() == i));
       else unpinned.Append(TabValue(i, tabs_->active_index() == i));
     }
     for (auto* host : group_->blank ? std::vector<Impl*>() : SiblingWindows()) {
       for (int i = 0; i < host->tabs_->count() && host->tabs_->IsTabPinned(i); ++i) {
         auto* contents = host->tabs_->GetWebContentsAt(i);
+        if (IsSplitGuest(contents)) continue;
         const bool favorite = host->IsFavorite(contents);
         if (!favorite && GetTabSpace(contents) != active_space_) continue;
         auto tab = host->TabValue(i, false);
@@ -4833,6 +4836,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     for (auto* host : windows) {
       for (int i = 0; i < host->tabs_->count() && host->tabs_->IsTabPinned(i); ++i) {
         auto* contents = host->tabs_->GetWebContentsAt(i);
+        if (IsSplitGuest(contents)) continue;
         const double order = PinOrder(contents);
         if (order != std::numeric_limits<double>::max()) last = std::max(last, order);
         pins.push_back({host, contents, order});
@@ -4873,7 +4877,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       if (host->view_->browser()->GetSessionID().id() == window_id) source = host;
     if (!source) return;
     int index = source->FindTab(tab_id);
-    if (!source->tabs_->ContainsIndex(index) || !source->tabs_->IsTabPinned(index)) return;
+    if (!source->tabs_->ContainsIndex(index) || !source->IsPin(index)) return;
     auto* contents = source->tabs_->GetWebContentsAt(index);
     const std::string space = GetTabSpace(contents);
     if (space != kFavoritesSpace && space != active_space_) return;
@@ -4935,7 +4939,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
   void TakePinsFrom(Impl* source) {
     std::vector<base::WeakPtr<content::WebContents>> moving;
     for (int i = 0; i < source->tabs_->count() && source->tabs_->IsTabPinned(i); ++i)
-      moving.push_back(source->tabs_->GetWebContentsAt(i)->GetWeakPtr());
+      if (source->IsPin(i)) moving.push_back(source->tabs_->GetWebContentsAt(i)->GetWeakPtr());
     if (moving.empty()) return;
     auto* shown = tabs_->GetActiveWebContents();
     for (const auto& weak : moving) {
@@ -5080,7 +5084,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
   enum class TabZone { kFavorites, kPinned, kUnpinned };
   bool InZone(int index, TabZone zone) const {
     if (zone == TabZone::kFavorites) return IsFavorite(tabs_->GetWebContentsAt(index));
-    return InActiveSpace(index) && tabs_->IsTabPinned(index) == (zone == TabZone::kPinned);
+    return InActiveSpace(index) && IsPin(index) == (zone == TabZone::kPinned);
   }
 
   // Moves a tab before `before_id` in `zone`, or to the end of that zone
@@ -5099,8 +5103,15 @@ class SidebarMac::Impl : public TabStripModelObserver,
       AssignTab(contents, active_space_);
       selected_tabs_[active_space_] = id;
     }
+    // Favorites belong to every space, so they stay out of a space's split.
+    if (zone == TabZone::kFavorites) {
+      Unsplit(from);
+      from = tabs_->GetIndexOfWebContents(contents);
+    }
     const bool pinned = zone != TabZone::kUnpinned;
-    if (tabs_->IsTabPinned(from) != pinned) from = tabs_->SetTabPinned(from, pinned);
+    if (IsPin(from) != pinned) from = SetPin(from, pinned);
+    // A split guest sits beside its pin in Chromium's tab strip.
+    if (!tabs_->ContainsIndex(from) || IsSplitGuest(contents)) return;
     int before = FindTab(before_id);
     if (before == from || (tabs_->ContainsIndex(before) && !InZone(before, zone))) before = -1;
     if (pinned && !IsPrivate()) {
@@ -5111,7 +5122,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       if (before < 0) {
         for (auto* host : SiblingWindows()) {
           const int other = host->FindTab(before_id);
-          if (host->tabs_->ContainsIndex(other) && host->tabs_->IsTabPinned(other) &&
+          if (host->tabs_->ContainsIndex(other) && host->IsPin(other) &&
               (zone == TabZone::kFavorites ? host->IsFavorite(host->tabs_->GetWebContentsAt(other))
                                            : GetTabSpace(host->tabs_->GetWebContentsAt(other)) == active_space_))
             order = PinOrder(host->tabs_->GetWebContentsAt(other));
@@ -5146,52 +5157,120 @@ class SidebarMac::Impl : public TabStripModelObserver,
   // Chromium keeps the pair adjacent and restores it with the session.
   void Unsplit(int index) {
     if (!tabs_->ContainsIndex(index)) return;
-    if (auto split = tabs_->GetSplitForTab(index)) tabs_->RemoveSplit(*split);
+    const auto split = tabs_->GetSplitForTab(index);
+    if (!split) return;
+    std::vector<base::WeakPtr<content::WebContents>> guests;
+    for (auto* tab : tabs_->GetSplitData(*split)->ListTabs())
+      if (IsSplitGuest(tab->GetContents())) guests.push_back(tab->GetContents()->GetWeakPtr());
+    tabs_->RemoveSplit(*split);
+    for (auto& guest : guests) if (guest) ReleaseSplitGuest(guest.get());
   }
 
-  // A pinned tab keeps its place and page, so a split uses an ordinary copy
-  // of it instead (Chromium gives both halves of a split the same pin
-  // state). Returns the copy, or the tab itself when it is not pinned; the
-  // active tab stays active unless it is the one copied. Null when the tab
-  // cannot be duplicated.
-  content::WebContents* SplittableTab(int index) {
-    if (!tabs_->ContainsIndex(index)) return nullptr;
-    if (!tabs_->IsTabPinned(index)) return tabs_->GetWebContentsAt(index);
-    auto* browser = view_->browser();
-    if (!chrome::CanDuplicateTabAt(browser, index)) return nullptr;
-    auto* active = tabs_->GetActiveWebContents();
-    const bool copying_active = index == tabs_->active_index();
-    auto* copy = chrome::DuplicateTabAt(browser, index);
-    int copy_index = copy ? tabs_->GetIndexOfWebContents(copy) : TabStripModel::kNoTab;
-    if (!tabs_->ContainsIndex(copy_index)) return nullptr;
-    if (tabs_->IsTabPinned(copy_index)) copy_index = tabs_->SetTabPinned(copy_index, false);
-    if (!IsPrivate()) SetTabSpace(copy, active_space_);
-    const int active_index = tabs_->GetIndexOfWebContents(copying_active ? copy : active);
-    if (tabs_->ContainsIndex(active_index) && tabs_->active_index() != active_index)
-      tabs_->ActivateTabAt(active_index);
-    return copy;
+  // Chromium gives both halves of a split the same pin state. So that a pin
+  // can share a split with an ordinary tab, both are pinned in the tab strip
+  // and the ordinary one is marked a "split guest": Bark lists and treats it
+  // as unpinned, and unpins it when the split ends.
+  static bool IsSplitGuest(content::WebContents* contents) {
+    return ReadTabMeta(contents).FindBool("splitGuest").value_or(false);
+  }
+  // Whether Bark lists the tab as pinned.
+  bool IsPin(int index) const {
+    return tabs_->IsTabPinned(index) && !IsSplitGuest(tabs_->GetWebContentsAt(index));
+  }
+  bool MarkSplitGuest(content::WebContents* contents) {
+    return EditTabMeta(contents, [](base::DictValue& meta) {
+      for (const char* key : {"pinnedURL", "folder", "pinPage", "visitedPage", "pinOrder"}) meta.Remove(key);
+      meta.Set("splitGuest", true);
+      return true;
+    });
+  }
+  void ReleaseSplitGuest(content::WebContents* contents) {
+    EditTabMeta(contents, [](base::DictValue& meta) { return meta.Remove("splitGuest"); });
+    // Once the split ends the guest can move independently.
+    const int index = tabs_->GetIndexOfWebContents(contents);
+    if (tabs_->ContainsIndex(index) && tabs_->IsTabPinned(index)) tabs_->SetTabPinned(index, false);
+  }
+  content::WebContents* SplitPartner(int index) const {
+    const auto split = tabs_->ContainsIndex(index) ? tabs_->GetSplitForTab(index) : std::nullopt;
+    if (!split) return nullptr;
+    for (auto* tab : tabs_->GetSplitData(*split)->ListTabs())
+      if (tab->GetContents() != tabs_->GetWebContentsAt(index)) return tab->GetContents();
+    return nullptr;
+  }
+  // Keeps guests in step with splits Chromium changed by itself: a guest
+  // whose split ended, or lost its pin, is an ordinary tab again; an ordinary
+  // tab Chromium put into a pin's split (the new-split page's choice) is a guest.
+  void SettleSplitGuests() {
+    if (IsPrivate() || !tabs_) return;
+    const double unranked = std::numeric_limits<double>::max();
+    std::vector<base::WeakPtr<content::WebContents>> release;
+    for (int i = 0; i < tabs_->count(); ++i) {
+      auto* contents = tabs_->GetWebContentsAt(i);
+      const bool guest = IsSplitGuest(contents);
+      auto* partner = tabs_->IsTabPinned(i) ? SplitPartner(i) : nullptr;
+      const bool beside_pin = partner && !IsSplitGuest(partner);
+      if (guest && !beside_pin) release.push_back(contents->GetWeakPtr());
+      else if (!guest && beside_pin && PinOrder(contents) == unranked && PinOrder(partner) != unranked)
+        MarkSplitGuest(contents);
+    }
+    for (auto& guest : release) if (guest) ReleaseSplitGuest(guest.get());
+  }
+  // Pins or unpins one tab, leaving a split partner as it was listed.
+  // Returns the tab's new index.
+  int SetPin(int index, bool pinned) {
+    if (!tabs_->ContainsIndex(index) || IsPin(index) == pinned) return index;
+    auto* contents = tabs_->GetWebContentsAt(index);
+    auto* partner = SplitPartner(index);
+    if (!partner) {
+      EditTabMeta(contents, [](base::DictValue& meta) { return meta.Remove("splitGuest"); });
+      if (tabs_->IsTabPinned(index) != pinned) tabs_->SetTabPinned(index, pinned);
+    } else if (pinned && tabs_->IsTabPinned(index)) {
+      // A guest becomes a pin of its own, listed last.
+      EditTabMeta(contents, [](base::DictValue& meta) { return meta.Remove("splitGuest"); });
+      RememberPinnedPage(contents, true);
+      SetPinOrder(contents, 1e12);
+    } else if (pinned || IsSplitGuest(partner)) {
+      // SetTabPinned moves one tab out of the split. Chromium's pin command
+      // moves the pair together, but can also target a wider selection.
+      const auto handle = tabs_->GetTabAtIndex(index)->GetHandle();
+      const auto targets = tabs_->GetTabsForCommand(handle);
+      if (targets.size() != 2 || targets[0].Get()->GetSplit() != targets[1].Get()->GetSplit())
+        return index;
+      if (pinned && !MarkSplitGuest(partner)) return index;
+      tabs_->ExecuteContextMenuCommand(handle, TabStripModel::CommandTogglePinned);
+    } else {
+      // The partner stays pinned, so this tab stays beside it as a guest.
+      MarkSplitGuest(contents);
+      TouchTab(contents);
+    }
+    QueueGroupSnapshot();
+    return tabs_->GetIndexOfWebContents(contents);
   }
 
   // Shows the tab at `index` alongside the active tab, on the leading or
   // trailing half of the chosen layout. A split holds two tabs, so a tab
-  // already in a split leaves it first. Pinned tabs join as copies.
+  // already in a split leaves it first. A pin stays pinned, and an ordinary
+  // tab beside it stays ordinary.
   void SplitWithActive(int index, split_tabs::SplitTabLayout layout, bool leading) {
-    const int current = tabs_->active_index();
+    int current = tabs_->active_index();
     if (!tabs_->ContainsIndex(index) || !tabs_->ContainsIndex(current) || index == current) return;
     // Favorites belong to every space, so they stay out of a space's split.
     if (IsFavorite(tabs_->GetWebContentsAt(index)) || IsFavorite(tabs_->GetWebContentsAt(current)) ||
         !InActiveSpace(index) || !InActiveSpace(current)) return;
     auto* dragged = tabs_->GetWebContentsAt(index);
-    if (!SplittableTab(current)) return;
-    index = tabs_->GetIndexOfWebContents(dragged);
-    dragged = SplittableTab(index);
     auto* active = tabs_->GetActiveWebContents();
-    if (!dragged || !active || dragged == active) return;
-    index = tabs_->GetIndexOfWebContents(dragged);
     Unsplit(index);
     Unsplit(tabs_->GetIndexOfWebContents(active));
     index = tabs_->GetIndexOfWebContents(dragged);
-    if (!tabs_->ContainsIndex(index) || tabs_->GetActiveWebContents() != active) return;
+    current = tabs_->GetIndexOfWebContents(active);
+    if (!tabs_->ContainsIndex(index) || !tabs_->ContainsIndex(current) ||
+        tabs_->GetActiveWebContents() != active) return;
+    if (tabs_->IsTabPinned(index) != tabs_->IsTabPinned(current)) {
+      auto* guest = tabs_->IsTabPinned(index) ? active : dragged;
+      if (!MarkSplitGuest(guest)) return;
+      tabs_->SetTabPinned(tabs_->GetIndexOfWebContents(guest), true);
+      index = tabs_->GetIndexOfWebContents(dragged);
+    }
     const auto split = tabs_->AddToNewSplit(
         {index}, split_tabs::SplitTabVisualData(layout),
         split_tabs::SplitTabCreatedSource::kDragAndDropTab);
@@ -5215,7 +5294,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     for (int i = 0; i < tabs_->count(); ++i) {
       if (!InActiveSpace(i)) continue;
       auto* contents = tabs_->GetWebContentsAt(i);
-      if (tabs_->IsTabPinned(i)) {
+      if (IsPin(i)) {
         if (keeper < 0 || i == tabs_->active_index()) keeper = i;
         continue;
       }
@@ -5262,7 +5341,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     // Reuse the blank tab that archiving left behind instead of stranding it.
     auto* active = tabs_->GetActiveWebContents();
     const bool blank = active && InActiveSpace(tabs_->active_index()) &&
-        !tabs_->IsTabPinned(tabs_->active_index()) && active->GetVisibleURL().IsAboutBlank();
+        !IsPin(tabs_->active_index()) && active->GetVisibleURL().IsAboutBlank();
     NavigateTo(url, !blank);
   }
 
@@ -5281,7 +5360,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     if (!tabs_->ContainsIndex(keep) || !InActiveSpace(keep)) return;
     std::vector<base::WeakPtr<content::WebContents>> closing;
     for (int i = below_only ? keep + 1 : 0; i < tabs_->count(); ++i) {
-      if (i == keep || !InActiveSpace(i) || tabs_->IsTabPinned(i)) continue;
+      if (i == keep || !InActiveSpace(i) || IsPin(i)) continue;
       closing.push_back(tabs_->GetWebContentsAt(i)->GetWeakPtr());
     }
     if (closing.empty()) return;
@@ -5370,14 +5449,14 @@ class SidebarMac::Impl : public TabStripModelObserver,
     std::erase_if(pending_pin_closes_, [](const auto& item) { return !item.second; });
     if (action != PinnedTabCloseAction::kRequest) {
       if (!pending_pin_closes_.erase(id)) return false;
-      if (action == PinnedTabCloseAction::kConfirm && tabs_->IsTabPinned(index)) {
+      if (action == PinnedTabCloseAction::kConfirm && IsPin(index)) {
         // Replacing the contents destroys the sender of this callback.
         base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
             base::BindOnce(&Impl::UnloadPinnedTab, weak_factory_.GetWeakPtr(), contents->GetWeakPtr()));
       }
       return true;
     }
-    if (!tabs_->IsTabPinned(index)) return false;
+    if (!IsPin(index)) return false;
     if (pending_pin_closes_.contains(id)) return true;
     if (contents->NeedToFireBeforeUnload()) {
       pending_pin_closes_[id] = contents->GetWeakPtr();
@@ -5397,7 +5476,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
   void UnloadPinnedTab(base::WeakPtr<content::WebContents> contents) {
     if (!contents || !tabs_ || tabs_->closing_all() || group_->closing) return;
     int index = tabs_->GetIndexOfWebContents(contents.get());
-    if (!tabs_->ContainsIndex(index) || !tabs_->IsTabPinned(index)) return;
+    if (!tabs_->ContainsIndex(index) || !IsPin(index)) return;
     const bool was_active = tabs_->active_index() == index;
     if (!was_active && IsDormantPin(contents.get())) return;
     Unsplit(index);
@@ -5410,7 +5489,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
     }
     if (!contents || !tabs_ || tabs_->GetActiveWebContents() == contents.get()) return;
     index = tabs_->GetIndexOfWebContents(contents.get());
-    if (!tabs_->ContainsIndex(index) || !tabs_->IsTabPinned(index)) return;
+    if (!tabs_->ContainsIndex(index) || !IsPin(index)) return;
 
     const auto meta = ReadTabMeta(contents.get());
     const auto* saved = meta.FindString("pinnedURL");
@@ -5552,7 +5631,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       }
       if (auto* contents = tabs_->GetActiveWebContents()) contents->Focus();
     } else if (*action == "removeClosedPin") {
-      if (!tabs_->ContainsIndex(index) || !tabs_->IsTabPinned(index)) return;
+      if (!tabs_->ContainsIndex(index) || !IsPin(index)) return;
       auto* contents = tabs_->GetWebContentsAt(index);
       // A queued click can arrive after the pin was reopened or moved.
       if (contents == active || !IsDormantPin(contents) ||
@@ -5561,7 +5640,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       return;
     } else if (*action == "closePinnedSession" || *action == "close") {
       if (!tabs_->ContainsIndex(index)) return;
-      if (tabs_->IsTabPinned(index)) {
+      if (IsPin(index)) {
         ClosePinnedTab(tabs_->GetWebContentsAt(index), PinnedTabCloseAction::kRequest);
         return;
       }
@@ -5570,7 +5649,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       tabs_->CloseWebContentsAt(index, CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
       return;  // Closing the last tab may destroy this browser window.
     } else if (*action == "pin" && tabs_->ContainsIndex(index) && !IsPrivate()) {
-      tabs_->SetTabPinned(index, !tabs_->IsTabPinned(index));
+      SetPin(index, !IsPin(index));
     } else if (*action == "mute" && tabs_->ContainsIndex(index)) {
       auto* contents = tabs_->GetWebContentsAt(index);
       contents->SetAudioMuted(!contents->IsAudioMuted());
@@ -5608,7 +5687,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
       if (before_text && !base::StringToInt(*before_text, &before)) before = -1;
       const std::string* zone = metadata ? metadata->FindString("zone") : nullptr;
       MoveTab(message->FindInt("id").value_or(-1), before,
-              !zone ? (tabs_->IsTabPinned(index) ? TabZone::kPinned : TabZone::kUnpinned)
+              !zone ? (IsPin(index) ? TabZone::kPinned : TabZone::kUnpinned)
               : *zone == "favorites" ? TabZone::kFavorites
               : *zone == "pinned" && !IsPrivate() ? TabZone::kPinned : TabZone::kUnpinned);
     } else if (*action == "splitTab" && tabs_->ContainsIndex(index)) {
@@ -5618,11 +5697,17 @@ class SidebarMac::Impl : public TabStripModelObserver,
                       text && (*text == "left" || *text == "top"));
     } else if (*action == "splitNew" && active) {
       // Chromium's "new split" page lists the open tabs to choose from.
-      // A pinned page splits as an ordinary copy.
-      if (!tabs_->GetSplitForTab(tabs_->active_index()) && !IsFavorite(active) &&
-          SplittableTab(tabs_->active_index()))
+      if (!tabs_->GetSplitForTab(tabs_->active_index()) && !IsFavorite(active)) {
+        const int source = tabs_->active_index();
+        const bool pin = IsPin(source);
         chrome::NewSplitTab(browser, split_tabs::SplitTabLayout::kSideBySide,
                             split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
+        // Beside a pin, the new page is an ordinary tab.
+        if (auto* added = pin ? SplitPartner(tabs_->GetIndexOfWebContents(active)) : nullptr) {
+          if (GetTabSpace(added).empty()) AssignTab(added, active_space_);
+          MarkSplitGuest(added);
+        }
+      }
     } else if (*action == "unsplit") {
       Unsplit(tabs_->ContainsIndex(index) ? index : tabs_->active_index());
     } else if (*action == "new") {
@@ -5689,7 +5774,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
         meta.Set("title", title.substr(0, 200));
         return true;
       });
-    } else if (*action == "resetPin" && tabs_->ContainsIndex(index) && tabs_->IsTabPinned(index)) {
+    } else if (*action == "resetPin" && tabs_->ContainsIndex(index) && IsPin(index)) {
       auto* contents = tabs_->GetWebContentsAt(index);
       const auto meta = ReadTabMeta(contents);
       const auto* pinned = meta.FindString("pinnedURL");
@@ -5700,7 +5785,7 @@ class SidebarMac::Impl : public TabStripModelObserver,
         contents->GetController().LoadURLWithParams(load);
         if (tabs_->active_index() != index) tabs_->ActivateTabAt(index);
       }
-    } else if (*action == "setPinURL" && tabs_->ContainsIndex(index) && tabs_->IsTabPinned(index)) {
+    } else if (*action == "setPinURL" && tabs_->ContainsIndex(index) && IsPin(index)) {
       auto* contents = tabs_->GetWebContentsAt(index);
       const GURL url = PageURL(contents);
       if (!IsBlankPage(url) && EditTabMeta(contents, [&](base::DictValue& meta) {

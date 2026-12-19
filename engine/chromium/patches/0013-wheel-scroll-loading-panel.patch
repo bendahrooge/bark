@@ -1,0 +1,194 @@
+diff --git a/cc/input/input_handler.cc b/cc/input/input_handler.cc
+--- a/cc/input/input_handler.cc
++++ b/cc/input/input_handler.cc
+@@ -167,6 +167,10 @@
+   snap_fling_state_ = kNoFling;
+   fling_snap_constrain_x_ = std::nullopt;
+   fling_snap_constrain_y_ = std::nullopt;
++#if BUILDFLAG(IS_MAC)
++  // A new gesture can reuse a pending snap before the old latch is cleared.
++  wheel_hit_test_frame_.reset();
++#endif
+ 
+   // This allows re-latch to an existing `CurrentlyScrollNode()`, if it is the
+   // same scroll type - and animations / snaps have not yet been resolved on it.
+@@ -318,6 +322,20 @@
+       // a parameter to ThreadInputHandler to specify whether unused delta is
+       // consumed by the viewport or bubbles to the parent.
+       scroll_status.viewport_cannot_scroll = true;
++#if BUILDFLAG(IS_MAC)
++      // Bark: a page can paint its shell before a nested panel has overflow.
++      // An ordinary document at its scroll limit must keep its original latch.
++      if (type == ui::ScrollInputType::kWheel && !target_element_id &&
++          !scroll_state->is_in_inertial_phase() &&
++          !scroll_state->is_scroll_chain_cut() &&
++          scroll_state->delta_granularity() ==
++              ui::ScrollGranularity::kScrollByPrecisePixel &&
++          std::abs(scroll_state->delta_y_hint()) >
++              std::abs(scroll_state->delta_x_hint()) &&
++          ActiveTree().TotalMaxScrollOffset().IsOrigin()) {
++        wheel_hit_test_frame_ = ActiveTree().source_frame_number();
++      }
++#endif
+     }
+   }
+ 
+@@ -345,6 +363,62 @@
+   return scroll_status;
+ }
+ 
++#if BUILDFLAG(IS_MAC)
++void InputHandler::MaybeRelatchWheelScroll(const ScrollState& update) {
++  if (delta_consumed_for_scroll_gesture_ || update.is_in_inertial_phase() ||
++      pinch_gesture_active() || !last_scroll_begin_state_ ||
++      !GetViewport().ShouldScroll(*CurrentlyScrollingNode())) {
++    wheel_hit_test_frame_.reset();
++    return;
++  }
++
++  // Retry at most once per new layout, at the original gesture position.
++  // Scroll updates carry deltas but do not carry the pointer coordinates.
++  const int frame = ActiveTree().source_frame_number();
++  const ScrollState& begin = *last_scroll_begin_state_;
++  if (frame == *wheel_hit_test_frame_ ||
++      update.delta_y() * begin.delta_y_hint() <= 0 ||
++      std::abs(update.delta_x()) >= std::abs(update.delta_y())) {
++    return;
++  }
++  wheel_hit_test_frame_ = frame;
++  if (!ActiveTree().TotalMaxScrollOffset().IsOrigin() ||
++      GetAnimatingNodeForCurrentScrollingNode() ||
++      deferred_scroll_ends_.contains(CurrentlyScrollingNode()->element_id)) {
++    wheel_hit_test_frame_.reset();
++    return;
++  }
++
++  auto hit = HitTestScrollNode(gfx::ScalePoint(
++      gfx::PointF(begin.position_x(), begin.position_y()),
++      ActiveTree().device_scale_factor()));
++  if (!hit.hit_test_successful || !hit.scroll_node) {
++    return;
++  }
++  // A small sideways delta must not select a horizontal carousel.
++  ScrollState probe(update);
++  probe.data()->delta_x = 0;
++  ScrollNode* target =
++      FindNodeToLatch(&probe, hit.scroll_node, ui::ScrollInputType::kWheel);
++  if (!target || GetViewport().ShouldScroll(*target) ||
++      probe.is_scroll_chain_cut() || !CanConsumeDelta(probe, *target) ||
++      deferred_scroll_ends_.contains(target->element_id) ||
++      compositor_delegate_->ElementHasImplOnlyScrollAnimation(
++          target->element_id)) {
++    return;
++  }
++
++  // Keep the existing gesture and apply only the current and future deltas.
++  // The unused distance belonged to the viewport, not the new scroller.
++  ActiveTree().SetCurrentlyScrollingNode(target);
++  last_latched_scroller_ = target->element_id;
++  prevent_scroll_axis_locking_ = target->prevent_scroll_axis_locking;
++  accumulated_root_overscroll_ = {};
++  overscroll_delta_for_main_thread_ = {};
++  wheel_hit_test_frame_.reset();
++}
++#endif
++
+ InputHandlerScrollResult InputHandler::ScrollUpdate(
+     ScrollState scroll_state,
+     base::TimeDelta delayed_by) {
+@@ -356,6 +430,12 @@
+ 
+   if (!CurrentlyScrollingNode())
+     return InputHandlerScrollResult();
++
++#if BUILDFLAG(IS_MAC)
++  if (wheel_hit_test_frame_) {
++    MaybeRelatchWheelScroll(scroll_state);
++  }
++#endif
+ 
+   const ScrollNode& scroll_node = *CurrentlyScrollingNode();
+   last_scroll_update_state_ = scroll_state;
+@@ -2634,6 +2714,9 @@
+   latched_scroll_type_.reset();
+   last_scroll_update_state_.reset();
+   last_scroll_begin_state_.reset();
++#if BUILDFLAG(IS_MAC)
++  wheel_hit_test_frame_.reset();
++#endif
+   compositor_delegate_->DidEndScroll();
+ }
+ 
+diff --git a/cc/input/input_handler.h b/cc/input/input_handler.h
+--- a/cc/input/input_handler.h
++++ b/cc/input/input_handler.h
+@@ -12,6 +12,7 @@
+ #include "base/memory/raw_ref.h"
+ #include "base/time/time.h"
+ #include "base/types/optional_ref.h"
++#include "build/build_config.h"
+ #include "cc/cc_export.h"
+ #include "cc/input/browser_controls_offset_tag_modifications.h"
+ #include "cc/input/browser_controls_state.h"
+@@ -634,6 +635,10 @@
+   void DidLatchToScroller(const ScrollState& scroll_state,
+                           ui::ScrollInputType type);
+ 
++#if BUILDFLAG(IS_MAC)
++  void MaybeRelatchWheelScroll(const ScrollState& update);
++#endif
++
+   // This function keeps track of sources of scrolls that are handled in the
+   // compositor side. The information gets shared by the main thread as part of
+   // the begin_main_frame_state. Finally Use counters are updated in the main
+@@ -832,6 +837,11 @@
+   std::optional<ScrollState> last_scroll_begin_state_;
+   std::optional<ScrollState> last_scroll_update_state_;
+ 
++#if BUILDFLAG(IS_MAC)
++  // Only set for a wheel gesture that fell back to a zero-range viewport.
++  std::optional<int> wheel_hit_test_frame_;
++#endif
++
+   // If a scroll snap is being animated, then the value of this will be the
+   // element id(s) of the target(s). Otherwise, the ids will be invalid.
+   // At the end of a scroll animation, the target should be set as the scroll
+diff --git a/third_party/blink/renderer/platform/widget/input/input_handler_proxy.cc b/third_party/blink/renderer/platform/widget/input/input_handler_proxy.cc
+--- a/third_party/blink/renderer/platform/widget/input/input_handler_proxy.cc
++++ b/third_party/blink/renderer/platform/widget/input/input_handler_proxy.cc
+@@ -1369,9 +1369,32 @@
+                    gesture_event.SourceDevice());
+ 
+   if (elastic_overscroll_controller_) {
+-    HandleScrollElasticityOverscroll(
+-        gesture_event, scroll_result,
+-        input_handler_->LatchedScrollerElementId());
++    const auto target = input_handler_->LatchedScrollerElementId();
++#if BUILDFLAG(IS_MAC)
++    // Bark: a newly scrollable panel can take over an unmoved viewport
++    // gesture. Let the old rubber band spring back and start tracking the
++    // panel. These phase changes are internal to the elasticity controller.
++    if (latched_element_id && target && target != latched_element_id &&
++        gesture_event.SourceDevice() == WebGestureDevice::kTouchpad) {
++      auto* previous =
++          elastic_overscroll_controller_->GetEntry(latched_element_id);
++      // Synthetic wheel phases do not start or end elastic scrolling.
++      if (previous &&
++          previous->state == ElasticOverscrollController::kStateActiveScroll) {
++        elastic_overscroll_controller_->ObserveRealScrollEnd(*previous,
++                                                            event_time);
++        WebGestureEvent begin(WebInputEvent::Type::kGestureScrollBegin,
++                              gesture_event.GetModifiers(), event_time,
++                              gesture_event.SourceDevice());
++        begin.data.scroll_begin.delta_hint_units =
++            gesture_event.data.scroll_update.delta_units;
++        begin.data.scroll_begin.inertial_phase =
++            gesture_event.data.scroll_update.inertial_phase;
++        HandleScrollElasticityOverscroll(begin, {}, target);
++      }
++    }
++#endif
++    HandleScrollElasticityOverscroll(gesture_event, scroll_result, target);
+   }
+ 
+   if (metrics && scroll_result.needs_main_thread_repaint)
